@@ -89,6 +89,11 @@ export default defineSchema({
         gemini_uri: v.string(),
         mime_type: v.string(),
         size: v.number(),
+        ingestionStatus: v.optional(v.string()), // "pending", "processing", "completed", "failed"
+        ingestionProgress: v.optional(v.number()), // 0 - 100
+        chunkCount: v.optional(v.number()),
+        embeddingModel: v.optional(v.string()),
+        extractionModel: v.optional(v.string()),
     }).index("by_name", ["name"]),
 
     agents: defineTable({
@@ -98,4 +103,16 @@ export default defineSchema({
         system_prompt: v.string(),
         file_ids: v.array(v.id("files")), // Context files
     }).index("by_role", ["role"]),
+
+    chunks: defineTable({
+        fileId: v.id("files"),
+        text: v.string(),
+        embedding: v.array(v.number()),
+        pageNumber: v.number(),
+        metadata: v.optional(v.any()), // Extended metadata
+    }).vectorIndex("by_embedding", {
+        vectorField: "embedding",
+        dimensions: 768, // Dimensions for text-embedding-004
+    })
+        .index("by_fileId", ["fileId"]),
 });

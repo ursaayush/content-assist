@@ -136,7 +136,8 @@ export const runAgent = action({
         agentId: v.id("agents"),
         userContext: v.any(), // JSON context
         taskPrompt: v.string(),
-        phase: v.optional(v.string()) // e.g. "Diagnostics", "Editor"
+        phase: v.optional(v.string()), // e.g. "Diagnostics", "Editor"
+        generationModel: v.optional(v.string())
     },
     handler: async (ctx, args) => {
         // 1. Fetch Agent & Linked Files

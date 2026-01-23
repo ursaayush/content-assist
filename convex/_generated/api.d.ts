@@ -15,6 +15,7 @@ import type * as ai_actions from "../ai_actions.js";
 import type * as blocks from "../blocks.js";
 import type * as demo from "../demo.js";
 import type * as files from "../files.js";
+import type * as ingest from "../ingest.js";
 import type * as lib_knowledge from "../lib/knowledge.js";
 import type * as migrations from "../migrations.js";
 import type * as openai from "../openai.js";
@@ -24,6 +25,7 @@ import type * as seed from "../seed.js";
 import type * as sessions from "../sessions.js";
 import type * as templates from "../templates.js";
 import type * as variables from "../variables.js";
+import type * as vectors from "../vectors.js";
 
 import type {
   ApiFromModules,
@@ -39,6 +41,7 @@ declare const fullApi: ApiFromModules<{
   blocks: typeof blocks;
   demo: typeof demo;
   files: typeof files;
+  ingest: typeof ingest;
   "lib/knowledge": typeof lib_knowledge;
   migrations: typeof migrations;
   openai: typeof openai;
@@ -48,6 +51,7 @@ declare const fullApi: ApiFromModules<{
   sessions: typeof sessions;
   templates: typeof templates;
   variables: typeof variables;
+  vectors: typeof vectors;
 }>;
 
 /**
