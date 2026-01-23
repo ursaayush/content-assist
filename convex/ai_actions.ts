@@ -715,7 +715,7 @@ export const generateBatchVariations = action({
 
                     const { textPrompt, fileParts } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent, args.excludedFileIds);
 
-                    // LOG: Show the exact prompt being sent (with file names)
+                    // LOG: Show the FULL prompt being sent (with file names)
                     const fileNamesAttached = fileParts.length > 0
                         ? fileParts.map((fp: any) => {
                             const uri = fp.fileData?.fileUri || "unknown";
@@ -725,14 +725,10 @@ export const generateBatchVariations = action({
                         }).join(", ")
                         : "(No files attached)";
 
-                    // Log prompt preview (first 500 chars) + file info
-                    const promptPreview = textPrompt.length > 500
-                        ? textPrompt.substring(0, 500) + "... [TRUNCATED]"
-                        : textPrompt;
-
+                    // Log FULL prompt without truncation
                     await ctx.runMutation(api.sessions.addSessionLog, {
                         sessionId: args.sessionId,
-                        message: `[Var ${variationLabel}] 📋 MASTER PROMPT ASSEMBLED:\n---\n${promptPreview}\n---\n📎 FILES: ${fileNamesAttached}`
+                        message: `[Var ${variationLabel}] 📋 MASTER PROMPT (${textPrompt.length} chars):\n${"=".repeat(60)}\n${textPrompt}\n${"=".repeat(60)}\n📎 FILES ATTACHED: ${fileNamesAttached}`
                     });
 
                     // Generate with Tool Loop (Max 3 turns)
