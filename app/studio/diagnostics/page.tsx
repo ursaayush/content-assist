@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { toast } from "sonner";
 import { useState } from "react";
@@ -97,6 +97,40 @@ export default function StudioDiagnosticsPage() {
         }
     };
 
+    // Session Creation
+    const createSession = useMutation(api.sessions.createSession);
+    const [isCreating, setIsCreating] = useState(false);
+
+    const handleEnterConsole = async () => {
+        setIsCreating(true);
+        try {
+            const newSessionId = await createSession({
+                userId: "demo_user", // Hardcoded for now
+                globalContext: {
+                    arena: context.arena,
+                    energy: context.energy || "Heavy",
+                    profile: {
+                        persona: context.surfaceThought || "Unknown", // Mapping thought to persona for now
+                        reaction: context.tactic || "Fight",
+                        winningForce: "Survival",
+                        currentIdentity: "Autopilot",
+                        targetIdentity: context.newIdentity || "Visionary"
+                    },
+                    physics: {
+                        theme: context.metaphorPack || "General",
+                        sensation: context.rootFear || "Tension",
+                        breathType: "Deep"
+                    }
+                }
+            });
+            toast.success("Session Initialized");
+            router.push(`/studio/blueprint?sessionId=${newSessionId}`);
+        } catch (e: any) {
+            toast.error("Failed to create session: " + e.message);
+            setIsCreating(false);
+        }
+    };
+
     const canProceed =
         context.surfaceThought &&
         context.rootFear &&
@@ -138,8 +172,9 @@ export default function StudioDiagnosticsPage() {
                     <Button variant="outline" onClick={() => router.push("/studio/brain")} className="gap-2">
                         <BrainCircuit className="w-4 h-4" /> Config Brain
                     </Button>
-                    <Button onClick={() => router.push("/studio/editor")} disabled={!canProceed}>
-                        Enter Console <ArrowRight className="ml-2 w-4 h-4" />
+                    <Button onClick={handleEnterConsole} disabled={!canProceed || isCreating}>
+                        {isCreating ? <Sparkles className="w-4 h-4 animate-spin mr-2" /> : <ArrowRight className="ml-2 w-4 h-4" />}
+                        Enter Console
                     </Button>
                 </div>
             </div>

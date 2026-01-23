@@ -1,11 +1,31 @@
 "use client";
 
-import { useStudioStore } from "../useStudioStore";
+import { useStudioStore } from "../studio/useStudioStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Lock, BrainCircuit, HeartCrack, Zap, Flame, Wind, Snowflake } from "lucide-react";
+import { Lock, BrainCircuit, HeartCrack, Zap, Flame, Wind, Snowflake, Bot } from "lucide-react";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { Id } from "@/convex/_generated/dataModel";
+import { toast } from "sonner";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-export default function BiologyPanel() {
+export default function BiologyPanel({ sessionId }: { sessionId?: string }) {
     const { context } = useStudioStore();
+
+    // Data
+    const session = useQuery(api.blocks.getSession, sessionId ? { sessionId: sessionId as Id<"sessions"> } : "skip");
+    const agents = useQuery(api.ai.listAgents) || [];
+    const updateGlobalAgent = useMutation(api.sessions.updateGlobalAgent);
+
+    const handleAgentChange = async (agentId: string) => {
+        if (!sessionId) return;
+        try {
+            await updateGlobalAgent({ sessionId: sessionId as Id<"sessions">, agentId: agentId as Id<"agents"> });
+            toast.success("Global Orchestrator Updated");
+        } catch (e) {
+            toast.error("Failed to update agent");
+        }
+    }
 
     const tacticColor =
         context.tactic === "Fight" ? "text-red-500 bg-red-50 border-red-200" :
@@ -25,6 +45,33 @@ export default function BiologyPanel() {
                 <BrainCircuit className="w-4 h-4 text-muted-foreground" />
                 <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground">Col 1: The Biology</h3>
             </div>
+
+            {/* NEW: Global Orchestrator */}
+            <Card className="shadow-sm bg-card/50 border-l-4 border-l-purple-500">
+                <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase text-purple-600 flex items-center gap-2">
+                        <Bot className="w-3 h-3" /> Global Orchestrator
+                    </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                    <Select
+                        value={session?.globalAgentId || ""}
+                        onValueChange={handleAgentChange}
+                        disabled={!sessionId}
+                    >
+                        <SelectTrigger className="w-full text-xs h-8">
+                            <SelectValue placeholder="Select Orchestrator..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {agents.map((agent: any) => (
+                                <SelectItem key={agent._id} value={agent._id}>
+                                    {agent.name}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </CardContent>
+            </Card>
 
             {/* Section A: The Conflict */}
             <Card className="border-l-4 border-l-primary shadow-sm bg-card/50">

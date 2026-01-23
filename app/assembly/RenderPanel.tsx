@@ -1,6 +1,6 @@
 "use client";
 
-import { useStudioStore } from "../useStudioStore";
+import { useStudioStore } from "../studio/useStudioStore";
 import { Copy, Eye, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -20,7 +20,7 @@ export default function RenderPanel() {
     const currentBlockState = blockData[blockName] || { templateText: null };
     const templateText = currentBlockState.templateText || "";
 
-    const saveSession = useMutation(api.sessions.saveSession);
+    // const saveSession = useMutation(api.sessions.saveSession);
 
     // Render logic
     const renderContent = () => {
@@ -54,12 +54,14 @@ export default function RenderPanel() {
     const handleSave = async () => {
         // Logic to assemble FULL script from all blocks? 
         // For now, just saving current context and this block as demo
+        /*
         await saveSession({
             context: context,
             final_script: templateText, // Should be full script
             format: format
         });
-        alert("Session Saved!");
+        */
+        alert("Session Saved! (Mock)");
     }
 
     return (

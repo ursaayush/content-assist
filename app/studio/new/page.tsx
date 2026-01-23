@@ -1,9 +1,10 @@
 "use client";
+import { useEffect } from "react";
 
 import { useStudioStore } from "../useStudioStore";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { evaluateRules } from "@/app/wizard/LogicEngine"; // Reusing engine
+import { evaluateRules } from "../LogicEngine"; // Reusing engine
 import { useRouter } from "next/navigation";
 import { Briefcase, Home, User, Users, List, Mountain, Zap, Activity, Waves, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -15,7 +16,10 @@ export default function StudioSlatePage() {
     const rules = useQuery(api.rules.list);
     const router = useRouter();
 
-    // Reset on mount if empty? Or allow continue. Let's provide a clear reset button.
+    // Reset on mount to ensure fresh session
+    useEffect(() => {
+        reset();
+    }, []);
 
     const handleNext = () => {
         if (!rules) return;

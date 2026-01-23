@@ -23,7 +23,7 @@ export function RequestPreviewDialog({ isOpen, onClose, data }: RequestPreviewDi
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
-            <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
+            <DialogContent className="max-w-6xl w-[95vw] h-[90vh] flex flex-col overflow-hidden">
                 <DialogHeader className="flex-none">
                     <DialogTitle className="flex items-center gap-2">
                         <Sparkles className="w-5 h-5 text-purple-500" />
@@ -77,19 +77,21 @@ export function RequestPreviewDialog({ isOpen, onClose, data }: RequestPreviewDi
                                 <p className="text-sm">No files attached to this agent.</p>
                             </div>
                         ) : (
-                            <div className="grid grid-cols-2 gap-2 p-4">
-                                {data.files.map((f, idx) => (
-                                    <div key={idx} className="flex items-center gap-3 p-3 rounded-lg border bg-card">
-                                        <div className="p-2 bg-blue-500/10 rounded">
-                                            <FileText className="w-4 h-4 text-blue-500" />
+                            <ScrollArea className="h-full w-full">
+                                <div className="grid grid-cols-2 gap-2 p-4">
+                                    {data.files.map((f, idx) => (
+                                        <div key={idx} className="flex items-center gap-3 p-3 rounded-lg border bg-card">
+                                            <div className="p-2 bg-blue-500/10 rounded">
+                                                <FileText className="w-4 h-4 text-blue-500" />
+                                            </div>
+                                            <div className="overflow-hidden">
+                                                <p className="text-sm font-medium truncate">{f.name}</p>
+                                                <p className="text-[10px] text-muted-foreground uppercase">{f.mimeType}</p>
+                                            </div>
                                         </div>
-                                        <div className="overflow-hidden">
-                                            <p className="text-sm font-medium truncate">{f.name}</p>
-                                            <p className="text-[10px] text-muted-foreground uppercase">{f.mimeType}</p>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
+                                    ))}
+                                </div>
+                            </ScrollArea>
                         )}
                     </TabsContent>
                 </Tabs>

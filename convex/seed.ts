@@ -137,11 +137,136 @@ export const seedDefaults = mutation({
             }
         ];
 
+        // ============================================================
+        // PART D: THE AGENTS (The Crew)
+        // ============================================================
+        const diagnosticAgentId = await ctx.db.insert("agents", {
+            name: "The Diagnostician",
+            role: "diagnostics", // Phase 2
+            system_prompt: "You are The Diagnostician. Your role is to validate the user's emotional state without judgment. You analyze the 'heavy', 'steady', or 'flowing' energy and mirror it back using the State +1 principle.",
+            file_ids: [],
+        });
+
+        const editorAgentId = await ctx.db.insert("agents", {
+            name: "The Editor",
+            role: "editor", // Phase 3
+            system_prompt: "You are The Editor. Your goal is to construct a powerful script. You take raw emotional inputs and structure them into a coherent narrative using the specific Metaphor Pack variables provided.",
+            file_ids: [],
+        });
+
+        // ============================================================
+        // PART E: THE BLOCK TEMPLATES (The Assembly Line)
+        // ============================================================
+        const blockTemplates = [
+            {
+                name: "The Mirror",
+                defaultDirective: "Validate the user's current state using the 'State +1' principle. Acknowledge the {{sensation}} and the {{persona}} without judgment.",
+                phase: "VALIDATION",
+                defaultConstraints: { wordBudget: 50, tone: "Empathetic" },
+                inputRequirements: ["sensation", "persona"],
+                agentId: diagnosticAgentId,
+            },
+            {
+                name: "The Interrupt",
+                defaultDirective: "Disrupt the autopilot. Use the {{breathType}} to create a physiological shift. Command attention.",
+                phase: "REGULATION",
+                defaultConstraints: { wordBudget: 30, tone: "Direct" },
+                inputRequirements: ["breathType"],
+                agentId: editorAgentId,
+            },
+            {
+                name: "The Pivot",
+                defaultDirective: "Create cognitive separation. Contrast the {{currentIdentity}} with the {{targetIdentity}}. Use the {{theme}} metaphor.",
+                phase: "REGULATION",
+                defaultConstraints: { wordBudget: 40, tone: "Analytical" },
+                inputRequirements: ["currentIdentity", "targetIdentity", "theme"],
+                agentId: editorAgentId,
+            },
+            {
+                name: "The Installation",
+                defaultDirective: "Install the new program. Affirm the {{winningForce}} and the {{targetIdentity}}.",
+                phase: "ACTIVATION",
+                defaultConstraints: { wordBudget: 50, tone: "Inspiring" },
+                inputRequirements: ["winningForce", "targetIdentity"],
+                agentId: editorAgentId,
+            },
+            {
+                name: "The Bridge",
+                defaultDirective: "Call to action. What is the immediate step in the {{arena}}? Move from thought to motion.",
+                phase: "ACTIVATION",
+                defaultConstraints: { wordBudget: 30, tone: "Action-Oriented" },
+                inputRequirements: ["arena"],
+                agentId: editorAgentId,
+            },
+        ];
+
         // INSERTING DATA
         for (const v of variables) await ctx.db.insert("master_variables", v);
         for (const r of rules) await ctx.db.insert("logic_rules", r);
         for (const t of templates) await ctx.db.insert("script_templates", t);
+        for (const b of blockTemplates) await ctx.db.insert("blockTemplates", b);
 
         return "Seed Complete: Atam Engine is Primed.";
     },
+});
+
+export const seedDemoProject = mutation({
+    handler: async (ctx) => {
+        // 1. Create the Project (Session)
+        const sessionId = await ctx.db.insert("sessions", {
+            title: "Demo: Work - Heavy - The Mirror",
+            userId: "demo_user",
+            status: "BUILDING",
+            globalContext: {
+                arena: "Work",
+                energy: "Heavy",
+                profile: {
+                    currentIdentity: "The Burned Out",
+                    targetIdentity: "The Sovereign",
+                    winningForce: "Precision",
+                    persona: "The Manager",
+                    reaction: "Fight",
+                },
+                physics: {
+                    theme: "The Weight",
+                    sensation: "Pressure in chest",
+                    breathType: "Venting",
+                },
+            },
+            created_at: Date.now(),
+        });
+
+        // 2. Create the Blocks (Assembly Line Stations)
+        // Block 1 (Mirror)
+        await ctx.db.insert("scriptBlocks", {
+            sessionId,
+            orderIndex: 0,
+            isLocked: false,
+            templateId: (await ctx.db.query("blockTemplates").first())?._id!,
+            customDirective: "Validate the user's heavy energy in the Work arena. Use the 'Phantom Subject' technique.",
+            status: "PENDING",
+        });
+
+        // Block 2 (Breath)
+        await ctx.db.insert("scriptBlocks", {
+            sessionId,
+            orderIndex: 1,
+            isLocked: false,
+            templateId: (await ctx.db.query("blockTemplates").first())?._id!,
+            customDirective: "Transition them to a breathing exercise. Since energy is Heavy, use 'Venting'.",
+            status: "PENDING",
+        });
+
+        // Block 3 (Identity)
+        await ctx.db.insert("scriptBlocks", {
+            sessionId,
+            orderIndex: 2,
+            isLocked: false,
+            templateId: (await ctx.db.query("blockTemplates").first())?._id!,
+            customDirective: "Install the identity: 'The Sovereign'.",
+            status: "PENDING",
+        });
+
+        return sessionId;
+    }
 });

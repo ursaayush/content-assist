@@ -8,12 +8,18 @@
  * @module
  */
 
+import type * as actions_generateBlock from "../actions/generateBlock.js";
 import type * as admin from "../admin.js";
 import type * as ai from "../ai.js";
 import type * as ai_actions from "../ai_actions.js";
+import type * as blocks from "../blocks.js";
+import type * as demo from "../demo.js";
 import type * as files from "../files.js";
+import type * as lib_knowledge from "../lib/knowledge.js";
+import type * as migrations from "../migrations.js";
 import type * as openai from "../openai.js";
 import type * as rules from "../rules.js";
+import type * as scripts from "../scripts.js";
 import type * as seed from "../seed.js";
 import type * as sessions from "../sessions.js";
 import type * as templates from "../templates.js";
@@ -26,12 +32,18 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "actions/generateBlock": typeof actions_generateBlock;
   admin: typeof admin;
   ai: typeof ai;
   ai_actions: typeof ai_actions;
+  blocks: typeof blocks;
+  demo: typeof demo;
   files: typeof files;
+  "lib/knowledge": typeof lib_knowledge;
+  migrations: typeof migrations;
   openai: typeof openai;
   rules: typeof rules;
+  scripts: typeof scripts;
   seed: typeof seed;
   sessions: typeof sessions;
   templates: typeof templates;

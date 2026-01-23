@@ -4,8 +4,8 @@ import { persist } from 'zustand/middleware';
 export type FormatType = 'Quick Fix' | 'Deep Rewire';
 
 // Define Blocks for both formats
-export const SHORT_BLOCKS = ['Connection', 'Interrupt', 'Insight'];
-export const LONG_BLOCKS = ['Sanctuary', 'Detachment', 'Recall', 'Installation', 'Bridge'];
+export const SHORT_BLOCKS = ['The Mirror', 'The Interrupt', 'The Bridge'];
+export const LONG_BLOCKS = ['The Mirror', 'The Interrupt', 'The Pivot', 'The Installation', 'The Bridge'];
 
 export interface ScriptContext {
     // Phase 1: Base Input
