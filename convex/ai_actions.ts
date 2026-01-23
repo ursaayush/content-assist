@@ -633,7 +633,7 @@ export const generateBatchVariations = action({
         excludedFileIds: v.optional(v.array(v.string())), // Files to exclude from AI request
         editedSections: v.optional(v.any()) // Custom prompt section overrides { index: content }
     },
-    handler: async (ctx, args) => {
+    handler: async (ctx, args): Promise<{ success: boolean; count?: number; error?: string; message?: string; generationRunId?: Id<"generationRuns"> }> => {
         const checkSession = await ctx.runQuery(api.sessions.getSession, { id: args.sessionId });
         if (checkSession?.status === "COMPLETED") {
             console.log("Duplicate generation request ignored (already COMPLETED).");
@@ -668,13 +668,65 @@ export const generateBatchVariations = action({
         if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
         const genAI = new GoogleGenerativeAI(apiKey);
 
+        // =============================================
+        // VERSIONING: Create Generation Run
+        // =============================================
+        // Compile a "frozen" prompt for version history (first block as representative)
+        const firstBlock = blocks[0];
+        const firstAgentId = firstBlock.agentId || orchestratorAgentId;
+        const firstAgent: any = firstAgentId ? await ctx.runQuery(api.ai.getAgentDetails, { agentId: firstAgentId }) : null;
+
+        let frozenPrompt = "Prompt compilation unavailable";
+        if (firstAgent) {
+            const blueprintSummary = blocks.map((b: any, index: number) =>
+                `Block ${index + 1}: ${b.name} (Goal: ${b.outcome})`
+            ).join("\n");
+
+            let taskPromptRaw = systemConfig.batch_task_template || "";
+            const taskPrompt = taskPromptRaw
+                .replace(/{{VARIATION_LABEL}}/g, "A")
+                .replace(/{{BLOCK_INDEX}}/g, "1")
+                .replace(/{{TOTAL_BLOCKS}}/g, blocks.length.toString())
+                .replace(/{{BLOCK_NAME}}/g, firstBlock.name)
+                .replace(/{{BLOCK_GOAL}}/g, firstBlock.outcome)
+                .replace(/{{BLOCK_DIRECTIVE}}/g, firstBlock.customDirective || "Follow the goal.")
+                .replace(/{{PRIOR_NARRATIVE}}/g, "(Opening block)")
+                .replace(/{{MASTER_STRATEGY}}/g, manifesto || sessionData.masterGoal)
+                .replace(/{{BLUEPRINT_SUMMARY}}/g, blueprintSummary);
+
+            const { textPrompt } = constructAgentPrompt(firstAgent, globalContext, taskPrompt, systemConfig, "Variation A", null, args.excludedFileIds);
+            frozenPrompt = textPrompt;
+        }
+
+        // Create immutable generation run record
+        const generationRunId: Id<"generationRuns"> = await ctx.runMutation(internal.generationRuns.createRun, {
+            sessionId: args.sessionId,
+            frozenPrompt,
+            frozenConfig: {
+                excludedFileIds: args.excludedFileIds || [],
+                editedSections: args.editedSections,
+                configOverrides: args.configOverrides,
+            },
+            frozenBlueprint: args.blueprint,
+            variationCount: count,
+        });
+
+        await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `Created Generation Run: ${generationRunId}` });
+
+        // Update run status to RUNNING
+        await ctx.runMutation(internal.generationRuns.updateRunStatus, {
+            runId: generationRunId,
+            status: "RUNNING",
+        });
+
+
         try {
             const variationPromises = variations.map(async (variationLabel) => {
                 console.log(`Starting Variation ${variationLabel}...`);
                 await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `Starting Variation stream ${variationLabel}...` });
 
                 let chainContext = "";
-                const createdBlocksPayload = [];
+                const createdBlocksPayload: any[] = [];
 
                 for (let i = 0; i < blocks.length; i++) {
                     const blockDef = blocks[i];
@@ -816,9 +868,10 @@ export const generateBatchVariations = action({
                     // Update Chain Context
                     chainContext += `\n\n[Block ${blockOrder}]: ${content}`;
 
-                    // Payload
+                    // Payload - Include generationRunId for version tracking
                     createdBlocksPayload.push({
                         sessionId: args.sessionId,
+                        generationRunId, // Link to version history
                         name: blockDef.name,
                         expectedOutcome: blockDef.outcome,
                         orderIndex: i,
@@ -838,8 +891,8 @@ export const generateBatchVariations = action({
 
             // 3. Wait for all variations
             await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Awaiting parallel processing streams..." });
-            const nestedResults = await Promise.all(variationPromises);
-            const allNewBlocks = nestedResults.flat();
+            const nestedResults: any[][] = await Promise.all(variationPromises);
+            const allNewBlocks: any[] = nestedResults.flat();
 
             await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Persisting blocks to database..." });
 
@@ -849,15 +902,38 @@ export const generateBatchVariations = action({
             }
 
             await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Mission Execution Successful." });
+
+            // =============================================
+            // VERSIONING: Mark run as completed
+            // =============================================
+            await ctx.runMutation(internal.generationRuns.updateRunStatus, {
+                runId: generationRunId,
+                status: "COMPLETED",
+                completedAt: Date.now(),
+            });
+
+            // Clear the audit snapshot (user starts fresh for next run)
+            await ctx.runMutation(internal.auditSnapshots.deleteSnapshot, {
+                sessionId: args.sessionId,
+            });
+
             await ctx.runMutation(api.sessions.markSessionComplete, { sessionId: args.sessionId });
 
-            return { success: true, count: allNewBlocks.length };
+            return { success: true, count: allNewBlocks.length, generationRunId };
         } catch (e: any) {
             console.error("Failure in Generation Prompt", e);
             await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `CRITICAL FAILURE: ${e.message}` });
-            // Mark complete anyway so user can retry
+
+            // Mark run as failed
+            await ctx.runMutation(internal.generationRuns.updateRunStatus, {
+                runId: generationRunId,
+                status: "FAILED",
+                completedAt: Date.now(),
+            });
+
+            // Mark session complete anyway so user can retry
             await ctx.runMutation(api.sessions.markSessionComplete, { sessionId: args.sessionId });
-            return { success: false, error: e.message };
+            return { success: false, error: e.message, generationRunId };
         }
     }
 });

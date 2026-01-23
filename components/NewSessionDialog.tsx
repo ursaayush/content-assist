@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { Loader2, Sparkles, ArrowRight, Target, Globe, Zap, User } from "lucide-react";
-import { useStudioStore, SHORT_BLOCKS, LONG_BLOCKS } from "@/app/assembly/useStudioStore"; // Importing shared constants/state
+import { useStudioStore, SHORT_BLOCKS, LONG_BLOCKS } from "@/lib/useStudioStore"; // Importing shared constants/state
 
 export default function NewSessionDialog({ trigger }: { trigger?: React.ReactNode }) {
     const router = useRouter();

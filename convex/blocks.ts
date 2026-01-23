@@ -3,13 +3,28 @@ import { v } from "convex/values";
 
 // Query: Fetch all blocks for a session, ordered by index, WITH template info
 // OPTIMIZED: Batch fetch templates to avoid N+1 query pattern
+// Supports optional filtering by generationRunId for version history
 export const listBlocks = query({
-    args: { sessionId: v.id("sessions") },
+    args: {
+        sessionId: v.id("sessions"),
+        generationRunId: v.optional(v.id("generationRuns")), // Filter by specific run
+    },
     handler: async (ctx, args) => {
-        const blocks = await ctx.db
-            .query("scriptBlocks")
-            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
-            .collect();
+        let blocks;
+
+        if (args.generationRunId) {
+            // Filter by specific generation run (for version history)
+            blocks = await ctx.db
+                .query("scriptBlocks")
+                .withIndex("by_generation_run", (q) => q.eq("generationRunId", args.generationRunId))
+                .collect();
+        } else {
+            // Get all blocks for session (legacy behavior)
+            blocks = await ctx.db
+                .query("scriptBlocks")
+                .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+                .collect();
+        }
 
         // Batch fetch all unique template IDs (fixes N+1 query)
         const templateIds = [...new Set(

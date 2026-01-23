@@ -1,10 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams, useRouter } from "next/navigation";
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import { cn } from "@/lib/utils";
-import { Brain, Map, Settings, LayoutGrid, LogOut } from "lucide-react";
+import { Brain, Settings, LayoutGrid, LogOut, Layers, ChevronDown, Plus } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useState } from "react";
+import { getCurrentUserId } from "@/lib/user";
 
 export default function DashboardLayout({
     children,
@@ -12,12 +26,17 @@ export default function DashboardLayout({
     children: React.ReactNode;
 }) {
     const pathname = usePathname();
+    const searchParams = useSearchParams();
+    const router = useRouter();
+    const sessionId = searchParams?.get("sessionId");
+    const userId = getCurrentUserId();
 
-    const tabs = [
-        { name: "The Brain", href: "/dashboard/brain", icon: Brain },
-        { name: "The Mission", href: "/dashboard/mission", icon: Map },
-        { name: "Settings", href: "/dashboard/settings", icon: Settings },
-    ];
+    // Fetch sessions for dropdown
+    const sessions = useQuery(api.sessions.listSessions, { userId });
+
+    const isExperiencesActive = pathname.startsWith("/dashboard/experience") ||
+        pathname.startsWith("/dashboard/mission") ||
+        pathname.startsWith("/dashboard/review");
 
     return (
         <div className="min-h-screen bg-background text-foreground font-sans flex flex-col selection:bg-primary/30">
@@ -33,26 +52,85 @@ export default function DashboardLayout({
                             <span>AATM Studio</span>
                         </Link>
 
-                        {/* Navigation Tabs */}
+                        {/* Navigation */}
                         <nav className="hidden md:flex items-center gap-1">
-                            {tabs.map((tab) => {
-                                const isActive = pathname.startsWith(tab.href);
-                                return (
-                                    <Link
-                                        key={tab.href}
-                                        href={tab.href}
+                            {/* The Brain */}
+                            <Link
+                                href="/dashboard/brain"
+                                className={cn(
+                                    "flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
+                                    pathname.startsWith("/dashboard/brain")
+                                        ? "bg-secondary text-secondary-foreground shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
+                                )}
+                            >
+                                <Brain className={cn("w-4 h-4", pathname.startsWith("/dashboard/brain") ? "text-primary" : "text-muted-foreground")} />
+                                The Brain
+                            </Link>
+
+                            {/* Experiences Dropdown */}
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <button
                                         className={cn(
                                             "flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
-                                            isActive
+                                            isExperiencesActive
                                                 ? "bg-secondary text-secondary-foreground shadow-sm"
                                                 : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
                                         )}
                                     >
-                                        <tab.icon className={cn("w-4 h-4", isActive ? "text-primary" : "text-muted-foreground")} />
-                                        {tab.name}
-                                    </Link>
-                                );
-                            })}
+                                        <Layers className={cn("w-4 h-4", isExperiencesActive ? "text-primary" : "text-muted-foreground")} />
+                                        Experiences
+                                        <ChevronDown className="w-3 h-3 opacity-50" />
+                                    </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="start" className="w-72">
+                                    <DropdownMenuLabel className="text-xs uppercase text-muted-foreground">Recent Experiences</DropdownMenuLabel>
+                                    {sessions?.slice(0, 5).map((session) => (
+                                        <DropdownMenuItem
+                                            key={session._id}
+                                            onClick={() => router.push(`/dashboard/experience?sessionId=${session._id}`)}
+                                            className="cursor-pointer"
+                                        >
+                                            <div className="flex items-center justify-between w-full gap-4">
+                                                <span className="truncate font-medium">{session.title || "Untitled"}</span>
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                    <Badge
+                                                        variant={session.status === "COMPLETED" ? "default" : "secondary"}
+                                                        className="text-[9px] px-1.5"
+                                                    >
+                                                        {session.status === "COMPLETED" ? "Ready" : session.status}
+                                                    </Badge>
+                                                </div>
+                                            </div>
+                                        </DropdownMenuItem>
+                                    ))}
+                                    {(!sessions || sessions.length === 0) && (
+                                        <div className="px-2 py-4 text-center text-sm text-muted-foreground">
+                                            No experiences yet
+                                        </div>
+                                    )}
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem onClick={() => router.push("/")} className="cursor-pointer text-primary">
+                                        <Plus className="w-4 h-4 mr-2" />
+                                        New Experience
+                                    </DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+
+                            {/* Settings */}
+                            <Link
+                                href="/dashboard/settings"
+                                className={cn(
+                                    "flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
+                                    pathname.startsWith("/dashboard/settings")
+                                        ? "bg-secondary text-secondary-foreground shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
+                                )}
+                            >
+                                <Settings className={cn("w-4 h-4", pathname.startsWith("/dashboard/settings") ? "text-primary" : "text-muted-foreground")} />
+                                Settings
+                            </Link>
                         </nav>
                     </div>
 

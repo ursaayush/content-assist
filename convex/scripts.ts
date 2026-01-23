@@ -206,6 +206,7 @@ export const insertBlock = mutation({
 export const createBlockRaw = mutation({
     args: {
         sessionId: v.id("sessions"),
+        generationRunId: v.optional(v.id("generationRuns")), // Links to version history
         name: v.optional(v.string()),
         expectedOutcome: v.optional(v.string()),
         orderIndex: v.number(),
@@ -222,6 +223,7 @@ export const createBlockRaw = mutation({
     handler: async (ctx, args) => {
         await ctx.db.insert("scriptBlocks", {
             sessionId: args.sessionId,
+            generationRunId: args.generationRunId,
             name: args.name,
             expectedOutcome: args.expectedOutcome,
             orderIndex: args.orderIndex,

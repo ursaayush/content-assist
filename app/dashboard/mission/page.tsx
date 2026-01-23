@@ -12,13 +12,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Loader2, Sparkles, ArrowRight, Map, Zap, User, Target, Plus, Trash2, Eye, RefreshCw, Hammer, Package, X, LayoutGrid } from "lucide-react";
-import { useStudioStore, SHORT_BLOCKS, LONG_BLOCKS } from "@/app/assembly/useStudioStore";
+import { Loader2, Sparkles, ArrowRight, Map, Zap, User, Target, Plus, Trash2, Eye, RefreshCw, Hammer, Package, X, LayoutGrid, ChevronLeft } from "lucide-react";
+import { useStudioStore, SHORT_BLOCKS, LONG_BLOCKS } from "@/lib/useStudioStore";
+import { Badge } from "@/components/ui/badge";
 
 export default function MissionPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const sessionId = searchParams?.get("sessionId");
+    const stepParam = searchParams?.get("step"); // Read step from URL
 
     // Global Store
     const { setFormat, updateContext } = useStudioStore();
@@ -37,8 +39,14 @@ export default function MissionPage() {
     const abortSession = useMutation(api.sessions.abortSession);
     const generateBatchVariations = useAction(api.ai_actions.generateBatchVariations);
 
-    // State
-    const [step, setStep] = useState<"CONTEXT" | "STRATEGY" | "AUDIT">("CONTEXT");
+    // State - Initialize from URL param if provided
+    const getInitialStep = (): "CONTEXT" | "STRATEGY" | "AUDIT" => {
+        if (stepParam === "context") return "CONTEXT";
+        if (stepParam === "strategy") return "STRATEGY";
+        if (stepParam === "audit") return "AUDIT";
+        return "CONTEXT"; // Default
+    };
+    const [step, setStep] = useState<"CONTEXT" | "STRATEGY" | "AUDIT">(getInitialStep());
     const [isGenerating, setIsGenerating] = useState(false);
     const [isCreating, setIsCreating] = useState(false);
 
@@ -76,7 +84,56 @@ export default function MissionPage() {
     const [showFinalPrompt, setShowFinalPrompt] = useState(false);
     const [finalPromptData, setFinalPromptData] = useState<{ prompt: string; files: string[] } | null>(null);
 
+    // State for Editable Config (moved here for proper hook ordering)
+    const [editableConfig, setEditableConfig] = useState<any>({});
+
     const compilePreview = useAction(api.ai_actions.compilePreviewPrompt);
+
+    // =============================================
+    // VERSIONING: Audit Snapshot Persistence
+    // =============================================
+    const auditSnapshot = useQuery(api.auditSnapshots.getSnapshot,
+        sessionId ? { sessionId: sessionId as any } : "skip"
+    );
+    const saveAuditSnapshot = useMutation(api.auditSnapshots.upsertSnapshot);
+    const [snapshotLoaded, setSnapshotLoaded] = useState(false);
+
+    // Load snapshot once on mount (restore previous edits)
+    useEffect(() => {
+        if (auditSnapshot && !snapshotLoaded) {
+            if (auditSnapshot.editedSections) {
+                setEditableSections(auditSnapshot.editedSections);
+            }
+            if (auditSnapshot.excludedFileIds) {
+                setExcludedFileIds(new Set(auditSnapshot.excludedFileIds));
+            }
+            if (auditSnapshot.configOverrides) {
+                setEditableConfig(auditSnapshot.configOverrides);
+            }
+            setSnapshotLoaded(true);
+        }
+    }, [auditSnapshot, snapshotLoaded]);
+
+    // Auto-save audit state on changes (debounced)
+    useEffect(() => {
+        if (step !== "AUDIT" || !sessionId || !snapshotLoaded) return;
+
+        const timer = setTimeout(async () => {
+            try {
+                await saveAuditSnapshot({
+                    sessionId: sessionId as any,
+                    editedSections: editableSections, // Using editableSections (state name)
+                    excludedFileIds: Array.from(excludedFileIds),
+                    configOverrides: editableConfig,
+                });
+            } catch (e) {
+                // Silently fail - we don't want to spam errors on every keystroke
+                console.log("Audit snapshot save failed:", e);
+            }
+        }, 1500); // 1.5s debounce to avoid too many writes
+
+        return () => clearTimeout(timer);
+    }, [step, sessionId, editableSections, excludedFileIds, editableConfig, snapshotLoaded]);
 
 
     // EFFECT: Create Session if None Exists (Guardrail)
@@ -150,7 +207,7 @@ export default function MissionPage() {
 
             if (isFinished) {
                 if (!searchParams?.get("edit")) {
-                    router.push(`/dashboard/review?sessionId=${sessionId}`);
+                    router.push(`/dashboard/experience?sessionId=${sessionId}`);
                     return;
                 }
                 setStep("AUDIT");
@@ -323,8 +380,6 @@ export default function MissionPage() {
     };
 
 
-    // State for Editable Config
-    const [editableConfig, setEditableConfig] = useState<any>({});
 
     // EFFECT: Load Config into State when Preview Loads
     useEffect(() => {

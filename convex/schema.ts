@@ -2,6 +2,53 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 export default defineSchema({
+    // ============================================
+    // VERSIONING SYSTEM
+    // ============================================
+
+    // Tracks each "Generate" invocation with frozen state
+    generationRuns: defineTable({
+        sessionId: v.id("sessions"),
+
+        // Frozen State (What was sent to AI - immutable after creation)
+        frozenPrompt: v.string(),           // The full compiled prompt text
+        frozenConfig: v.object({
+            excludedFileIds: v.array(v.string()),
+            editedSections: v.optional(v.any()),  // { index: content }
+            configOverrides: v.optional(v.any()), // Global prompt, methodology, etc.
+        }),
+        frozenBlueprint: v.any(),           // The blocks definition used
+
+        // Metadata
+        variationCount: v.number(),         // How many variations generated (1-5)
+        status: v.string(),                 // "PENDING" | "RUNNING" | "COMPLETED" | "FAILED"
+        createdAt: v.number(),
+        completedAt: v.optional(v.number()),
+
+        // Optional: User notes for this run
+        notes: v.optional(v.string()),      // "Tried more aggressive tone"
+    })
+        .index("by_session", ["sessionId"])
+        .index("by_session_created", ["sessionId", "createdAt"]),
+
+    // Stores the working state as user edits in the Audit view (before generation)
+    auditSnapshots: defineTable({
+        sessionId: v.id("sessions"),
+
+        // Editable State (Current Working State)
+        editedSections: v.any(),            // { index: content }
+        excludedFileIds: v.array(v.string()),
+        configOverrides: v.optional(v.any()),
+
+        // Timestamp for auto-save
+        updatedAt: v.number(),
+    })
+        .index("by_session", ["sessionId"]),
+
+    // ============================================
+    // CORE TABLES
+    // ============================================
+
     master_variables: defineTable({
         category: v.string(), // e.g., "Metaphor", "Identity", "Sensation"
         pack_id: v.string(), // e.g., "Heat_Pack", "Water_Pack"
@@ -94,6 +141,7 @@ export default defineSchema({
 
     scriptBlocks: defineTable({
         sessionId: v.id("sessions"),
+        generationRunId: v.optional(v.id("generationRuns")), // Links block to a specific generation run (version)
         templateId: v.optional(v.id("blockTemplates")),
 
         // Block Agent (The Worker)
@@ -117,7 +165,9 @@ export default defineSchema({
 
         rating: v.optional(v.string()), // "THUMBS_UP" | "THUMBS_DOWN"
         feedback: v.optional(v.string()) // "Too robotic", "Missed tone"
-    }).index("by_session", ["sessionId"]),
+    })
+        .index("by_session", ["sessionId"])
+        .index("by_generation_run", ["generationRunId"]),
 
     files: defineTable({
         name: v.string(),
