@@ -72,6 +72,10 @@ export default function MissionPage() {
     const [excludedFileIds, setExcludedFileIds] = useState<Set<string>>(new Set()); // Files to exclude from AI request
     const [editableSections, setEditableSections] = useState<Record<number, string>>({}); // Editable prompt sections
 
+    // Final Prompt Confirmation State
+    const [showFinalPrompt, setShowFinalPrompt] = useState(false);
+    const [finalPromptData, setFinalPromptData] = useState<{ prompt: string; files: string[] } | null>(null);
+
     const compilePreview = useAction(api.ai_actions.compilePreviewPrompt);
 
 
@@ -449,9 +453,37 @@ export default function MissionPage() {
         }
     }, [step, sessionId, generatedBlueprint, strategyMode]);
 
-    // Execute Batch with Overrides
+    // STEP 1: Prepare and show the final prompt for user approval
+    const prepareAndShowFinalPrompt = () => {
+        if (!confirmPreviewData) {
+            toast.error("No preview data available");
+            return;
+        }
+
+        // Compile the full prompt from editable sections
+        const fullPrompt = confirmPreviewData.promptSections
+            ?.map((section: any, idx: number) => {
+                const content = editableSections[idx] ?? section.content;
+                return `=== ${section.title} ===\n${content}`;
+            })
+            .join("\n\n") || confirmPreviewData.fullPrompt || "";
+
+        // Get list of files that WILL be sent (not excluded)
+        const filesBeingSent = (confirmPreviewData.contextFiles || [])
+            .filter((f: any) => !excludedFileIds.has(f.id || f.name))
+            .map((f: any) => f.name);
+
+        setFinalPromptData({
+            prompt: fullPrompt,
+            files: filesBeingSent
+        });
+        setShowFinalPrompt(true);
+    };
+
+    // STEP 2: Execute Batch after user confirms the prompt
     const confirmBatchGeneration = async () => {
         if (!sessionId) return;
+        setShowFinalPrompt(false); // Close the confirmation dialog
         setIsCreating(true);
         try {
             await updateSessionStrategy({
@@ -1034,7 +1066,78 @@ export default function MissionPage() {
                     </DialogContent>
                 </Dialog>
 
+                {/* FINAL PROMPT CONFIRMATION DIALOG */}
+                <Dialog open={showFinalPrompt} onOpenChange={setShowFinalPrompt}>
+                    <DialogContent className="max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
+                        <DialogHeader className="shrink-0">
+                            <DialogTitle className="flex items-center gap-2 text-green-400">
+                                <Eye className="w-5 h-5" />
+                                Final Prompt Audit
+                            </DialogTitle>
+                            <DialogDescription>
+                                Review the exact prompt that will be sent to Gemini. Click "CONFIRM & SEND" to proceed.
+                            </DialogDescription>
+                        </DialogHeader>
+
+                        {finalPromptData && (
+                            <div className="flex-1 overflow-hidden flex flex-col gap-4 py-4">
+                                {/* Files Section */}
+                                <div className="shrink-0 p-3 bg-blue-950/30 rounded-lg border border-blue-900/50">
+                                    <div className="text-xs font-bold text-blue-400 mb-2 flex items-center gap-2">
+                                        <Package className="w-4 h-4" />
+                                        FILES BEING ATTACHED ({finalPromptData.files.length})
+                                    </div>
+                                    {finalPromptData.files.length > 0 ? (
+                                        <div className="flex flex-wrap gap-2">
+                                            {finalPromptData.files.map((name, i) => (
+                                                <span key={i} className="text-xs px-2 py-1 bg-blue-950 text-blue-300 rounded border border-blue-800">
+                                                    📎 {name}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <span className="text-xs text-slate-500">(No files attached - RAG search will be available)</span>
+                                    )}
+                                </div>
+
+                                {/* Prompt Section */}
+                                <div className="flex-1 overflow-hidden flex flex-col">
+                                    <div className="text-xs font-bold text-green-400 mb-2 flex items-center gap-2">
+                                        <Map className="w-4 h-4" />
+                                        FULL PROMPT TEXT
+                                    </div>
+                                    <div className="flex-1 overflow-y-auto p-4 bg-slate-950 rounded-lg border border-slate-800">
+                                        <pre className="text-xs font-mono text-slate-300 whitespace-pre-wrap leading-relaxed">
+                                            {finalPromptData.prompt}
+                                        </pre>
+                                    </div>
+                                </div>
+
+                                {/* Character Count */}
+                                <div className="shrink-0 text-right text-xs text-slate-500">
+                                    {finalPromptData.prompt.length.toLocaleString()} characters
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Action Buttons */}
+                        <div className="shrink-0 flex justify-between items-center pt-4 border-t border-border">
+                            <Button variant="ghost" onClick={() => setShowFinalPrompt(false)}>
+                                ← Back to Edit
+                            </Button>
+                            <Button
+                                onClick={confirmBatchGeneration}
+                                className="bg-green-600 hover:bg-green-500 text-white font-mono tracking-wider shadow-lg"
+                            >
+                                <Zap className="mr-2 w-4 h-4" />
+                                CONFIRM & SEND TO GEMINI &gt;&gt;
+                            </Button>
+                        </div>
+                    </DialogContent>
+                </Dialog>
+
                 {/* DELETED THE isConfirmOpen MODAL COMPLETELY as it is now inline */}
+
 
                 <CardFooter className={`${isAudit ? "border-t border-border p-6 mt-auto bg-background shrink-0" : "flex justify-between border-t border-border pt-6 pb-6"}`}>
                     {step === "CONTEXT" ? (
@@ -1062,9 +1165,9 @@ export default function MissionPage() {
                         // AUDIT FOOTER (Step 3)
                         !isCreating && ( // Only show footer buttons if NOT creating
                             <div className="flex justify-end w-full">
-                                <Button onClick={confirmBatchGeneration} disabled={isCreating || !confirmPreviewData} size="lg" className="bg-green-600 hover:bg-green-500 text-white min-w-[240px] font-mono tracking-wider shadow-lg shadow-green-500/20">
+                                <Button onClick={prepareAndShowFinalPrompt} disabled={isCreating || !confirmPreviewData} size="lg" className="bg-green-600 hover:bg-green-500 text-white min-w-[240px] font-mono tracking-wider shadow-lg shadow-green-500/20">
                                     <Zap className="mr-2 w-4 h-4" />
-                                    AUTHORIZE_AND_LAUNCH &gt;&gt;
+                                    REVIEW_FINAL_PROMPT &gt;&gt;
                                 </Button>
                             </div>
                         )
