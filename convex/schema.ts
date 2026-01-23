@@ -11,6 +11,11 @@ export default defineSchema({
         .index("by_category", ["category"])
         .index("by_pack", ["pack_id"]),
 
+    system_config: defineTable({
+        key: v.string(), // e.g. "global_prompt"
+        value: v.any(),
+    }).index("by_key", ["key"]),
+
     logic_rules: defineTable({
         rule_name: v.string(), // e.g., "Heavy People Rule"
         trigger_conditions: v.any(), // JSON: { energy: "Heavy", category: "People" }
@@ -39,7 +44,9 @@ export default defineSchema({
     sessions: defineTable({
         title: v.optional(v.string()), // e.g. "Work - Heavy - Fight Script"
         userId: v.string(),
-        status: v.string(), // "CONFIGURING" | "PLANNING" | "ASSEMBLING" | "COMPLETED"
+        status: v.string(), // "INITIALIZED" | "PLANNING" | "ASSEMBLING" | "COMPLETED"
+        jobStatus: v.optional(v.string()), // "Initializing...", "Generating Variation A..."
+        logs: v.optional(v.array(v.string())), // Deprecated: Kept for backward compatibility
 
         // Planning Phase Data (The Blueprint)
         orchestratorAgentId: v.optional(v.id("agents")),
@@ -50,6 +57,16 @@ export default defineSchema({
         globalContext: v.object({
             arena: v.string(), // "Work" | "Home" | "Social" | "Self"
             energy: v.string(), // "Heavy" | "Steady" | "Flowing"
+
+            // New Fields
+            targetState: v.optional(v.string()),
+            hook: v.optional(v.string()),
+            constraints: v.optional(v.object({
+                time: v.optional(v.string()),
+                budget: v.optional(v.string()),
+                taboos: v.optional(v.string()),
+            })),
+
             profile: v.object({
                 persona: v.string(),
                 reaction: v.string(),
@@ -69,6 +86,12 @@ export default defineSchema({
         .index("by_user_status", ["userId", "status"])
         .index("by_user_created", ["userId", "created_at"]),
 
+    session_logs: defineTable({
+        sessionId: v.id("sessions"),
+        message: v.string(),
+        timestamp: v.number(),
+    }).index("by_session", ["sessionId", "timestamp"]),
+
     scriptBlocks: defineTable({
         sessionId: v.id("sessions"),
         templateId: v.optional(v.id("blockTemplates")),
@@ -76,11 +99,24 @@ export default defineSchema({
         // Block Agent (The Worker)
         agentId: v.optional(v.id("agents")), // Specific agent for this block. If null, use Orchestrator.
 
+        // Structural Metadata
+        name: v.optional(v.string()), // Renamable (defaults to Template Name)
+        expectedOutcome: v.optional(v.string()), // "What is this block supposed to achieve?"
+
+        // Linking
         orderIndex: v.number(), // 0, 1, 2...
+        variationId: v.optional(v.string()), // "A", "B", "C" or UUID
+        variationLabel: v.optional(v.string()), // "Balanced", "Aggressive", etc.
         customDirective: v.string(),
+
+        // Execution State
         generatedText: v.optional(v.string()),
+        reasoning: v.optional(v.string()), // "Why did the AI write this?"
         status: v.string(), // "PENDING" | "RUNNING" | "COMPLETED" | "FAILED"
         isLocked: v.boolean(),
+
+        rating: v.optional(v.string()), // "THUMBS_UP" | "THUMBS_DOWN"
+        feedback: v.optional(v.string()) // "Too robotic", "Missed tone"
     }).index("by_session", ["sessionId"]),
 
     files: defineTable({

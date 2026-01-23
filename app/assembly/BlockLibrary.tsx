@@ -2,7 +2,7 @@
 
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useStudioStore } from "../studio/useStudioStore";
+import { useStudioStore } from "./useStudioStore";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Plus, BookOpen, GripVertical } from "lucide-react";
@@ -15,7 +15,7 @@ export default function BlockLibrary() {
     }));
 
     // Better way to access store actions if I can't set directly
-    const addBlock = useStudioStore(state => (blockName: string) => {
+    const addBlock = useStudioStore((state: any) => (blockName: string) => {
         useStudioStore.setState({ blocks: [...state.blocks, blockName] });
     });
 

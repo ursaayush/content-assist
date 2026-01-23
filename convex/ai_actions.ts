@@ -2,7 +2,7 @@
 
 import { v } from "convex/values";
 import { action } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { GoogleAIFileManager } from "@google/generative-ai/server";
 import { writeFile, unlink } from "fs/promises";
@@ -11,16 +11,19 @@ import os from "os";
 import { Id } from "./_generated/dataModel";
 
 // Helper to construct prompt
-const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, phase?: string, parentAgent?: any): { textPrompt: string; fileParts: any[] } => {
-    const GLOBAL_CONTEXT = `
-    === ATAM STUDIO MISSION ===
-    You are the AI Co-Pilot for "Atam Studio".
-    GOAL: Help the user create content that acknowledges the "Autopilot" (Safety/Fear) and leads to the "Visionary" (True Self).
-    METHODOLOGY:
-    1. Validate the safety mechanism (don't fight the fear).
-    2. Use the 'Metaphor' to bridge the gap.
-    3. Shift from 'Fighting/Fleeing' to 'Flowing'.
-    `;
+// Helper to construct prompt
+// Helper to construct prompt
+const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, systemConfig: any, phase?: string, parentAgent?: any): { textPrompt: string; fileParts: any[]; promptSections: any[] } => {
+    const sections = [];
+
+    const GLOBAL_CONTEXT = systemConfig.global_mission || "Global Mission Missing";
+    sections.push({ title: "Global Mission", content: GLOBAL_CONTEXT, source: "System Config" });
+
+    // Methodology (often appended to mission or handled separately, but let's check if we want it explicit)
+    // If methodology is separate in config, we can add it.
+    if (systemConfig.methodology) {
+        sections.push({ title: "Methodology", content: systemConfig.methodology, source: "System Config" });
+    }
 
     let parentContext = "";
     if (parentAgent) {
@@ -33,28 +36,32 @@ const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, 
     
     Please adhere to the Director's instructions while applying your own persona.
         `;
+        sections.push({ title: "Director Instructions", content: parentContext, source: `Parent: ${parentAgent.name}` });
     }
 
-    const textPrompt = `
-    ${GLOBAL_CONTEXT}
-
-    ${parentContext}
-
-    === WORKFLOW CONTEXT ===
-    CURRENT PHASE: ${phase || "General"}
-
+    const personaContext = `
     === YOUR PERSONA (SYSTEM PROMPT) ===
     ${agent.system_prompt}
+    `;
+    sections.push({ title: "Agent Persona", content: personaContext, source: `Agent: ${agent.name}` });
 
+    const userContextStr = `
     === USER CONTEXT (SESSION DATA) ===
     ${JSON.stringify(userContext, null, 2)}
-
-    === SPECIFIC TASK ===
-    ${taskPrompt}
-
-    === OUTPUT FORMAT ===
-    Provide the answer directly. If asking for a list, provide a bulleted list.
     `;
+    sections.push({ title: "User Context", content: userContextStr, source: "Session Database" });
+
+    const taskWrapper = systemConfig.task_wrapper || "=== TASK ===\n{{TASK}}";
+    const taskContext = taskWrapper.replace("{{TASK}}", taskPrompt);
+
+    sections.push({ title: "Task Instruction", content: taskContext, source: "User/Blueprint + System Config" });
+
+    const outputFormat = systemConfig.output_format || `=== OUTPUT FORMAT ===
+    Provide the answer directly. If asking for a list, provide a bulleted list.`;
+
+    sections.push({ title: "Output Formatting", content: outputFormat, source: "System Config" });
+
+    const textPrompt = sections.map(s => s.content).join("\n\n");
 
     // Merge files from both parent (global director) and child (block) agents
     // Parent agent files are typically "methodology PDFs" that should be available to all blocks
@@ -75,7 +82,7 @@ const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, 
     // Combine: parent files first (methodology), then child files (specific knowledge)
     const fileParts = [...parentFiles, ...childFiles];
 
-    return { textPrompt, fileParts };
+    return { textPrompt, fileParts, promptSections: sections };
 };
 
 export const listAvailableModels = action({
@@ -88,16 +95,29 @@ export const listAvailableModels = action({
         const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
         if (!response.ok) {
             console.error("Failed to fetch models", await response.text());
-            return ["gemini-1.5-flash-8b", "gemini-1.5-pro"]; // Fallback
+            return {
+                generation: ["gemini-1.5-flash-8b", "gemini-1.5-flash", "gemini-1.5-pro"],
+                embedding: ["text-embedding-004"]
+            };
         }
 
         const data = await response.json();
-        const models = data.models
-            ?.filter((m: any) => m.supportedGenerationMethods?.includes("generateContent"))
-            ?.map((m: any) => m.name.replace("models/", ""))
-            || [];
+        const allModels = data.models || [];
 
-        return models.length > 0 ? models : ["gemini-1.5-flash-8b"];
+        const generation = allModels
+            .filter((m: any) => m.supportedGenerationMethods?.includes("generateContent"))
+            .map((m: any) => m.name.replace("models/", ""))
+            .sort();
+
+        const embedding = allModels
+            .filter((m: any) => m.supportedGenerationMethods?.includes("embedContent"))
+            .map((m: any) => m.name.replace("models/", ""))
+            .sort();
+
+        return {
+            generation: generation.length > 0 ? generation : ["gemini-1.5-flash-8b"],
+            embedding: embedding.length > 0 ? embedding : ["text-embedding-004"]
+        };
     }
 });
 
@@ -231,7 +251,7 @@ export const generateBlockContent = action({
         const agent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: effectiveAgentId });
         if (!agent) throw new Error("Assigned Agent not found");
 
-        // 4. Construct Narrative / Previous Context
+        // 4. Construct Narrative / Previous Context (SEQUENTIAL CHAINER)
         const previousBlocks = blocks
             .filter((b: any) => b.orderIndex < targetBlock.orderIndex)
             .map((b: any) => `[Block ${b.orderIndex + 1}]: ${b.generatedText || "(Not generated)"}`)
@@ -268,10 +288,17 @@ export const generateBlockContent = action({
         ${narrativeContext}
         
         INSTRUCTIONS:
-        - Generate the script content for this specific block (Block ${targetBlock.orderIndex + 1}).
-        - Strictly follow the directive.
-        - Use the provided User Context variables (sensation, persona, etc.) to fill in the variables in your mind or explicitly if requested.
-        - Output ONLY the script text for this block. Do not output the directive or meta-talk.
+        1. Analyze the Context (Previous Blocks + Master Goal).
+        2. Determine the Logic/reasoning for your section based on your specific knowledge (PDFs) and the flow.
+        3. Write the Script Content.
+        4. Cite your specific sources if applicable.
+
+        OUTPUT FORMAT:
+        Return a valid JSON object:
+        {
+           "reasoning": "I chose [X] because [PDF] says...",
+           "content": "The actual script text..."
+        }
         
         CUSTOM INSTRUCTIONS FROM USER:
         "${args.additionalInstructions || "None"}"
@@ -285,13 +312,17 @@ export const generateBlockContent = action({
         const model = genAI.getGenerativeModel({ model: modelId });
 
         // Fetch Parent (Orchestrator) if this block has a specific agent that is DIFFERENT from the orchestrator
-        // If the block agent IS the orchestrator, we don't need a parent context (it is the parent).
         let parentAgent = null;
         if (session.orchestratorAgentId && effectiveAgentId !== session.orchestratorAgentId) {
             parentAgent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: session.orchestratorAgentId });
         }
 
-        const { textPrompt, fileParts } = constructAgentPrompt(agent, session.globalContext, taskPrompt, "Execution", parentAgent);
+        // Fetch Config
+        const configArray = await ctx.runQuery(api.config.getAllConfig);
+        const systemConfig: any = {};
+        configArray.forEach((c: any) => systemConfig[c.key] = c.value);
+
+        const { textPrompt, fileParts } = constructAgentPrompt(agent, session.globalContext, taskPrompt, systemConfig, "Execution", parentAgent);
 
         const result = await model.generateContent([
             ...fileParts,
@@ -299,15 +330,32 @@ export const generateBlockContent = action({
         ]);
         const responseText = result.response.text();
 
-        // 6. Update Block
+        // Parse JSON
+        let finalContent = responseText;
+        let reasoning = "";
+
+        try {
+            const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+                const parsed = JSON.parse(jsonMatch[0]);
+                finalContent = parsed.content || parsed.script || responseText;
+                reasoning = parsed.reasoning || "Reasoning not explicit.";
+            } else {
+                console.log("No JSON found in response");
+            }
+        } catch (e) {
+            console.log("Failed to parse JSON, using raw text");
+        }
+
+        // 7. Update Block
         await ctx.runMutation(api.scripts.updateBlockStatus, {
             blockId: args.blockId,
             status: "COMPLETED",
-            generatedText: responseText
+            generatedText: finalContent,
+            reasoning: reasoning
         });
 
-        return responseText;
-
+        return finalContent;
     }
 });
 
@@ -317,7 +365,7 @@ export const previewBlockPrompt = action({
         blockId: v.id("scriptBlocks"),
         additionalInstructions: v.optional(v.string())
     },
-    handler: async (ctx, args) => {
+    handler: async (ctx, args): Promise<any> => {
         // 1. Fetch Session & Blocks
         const data: any = await ctx.runQuery(api.scripts.getSession, { sessionId: args.sessionId });
         if (!data) throw new Error("Session not found");
@@ -385,14 +433,615 @@ export const previewBlockPrompt = action({
             parentAgent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: session.orchestratorAgentId });
         }
 
-        const { textPrompt, fileParts } = constructAgentPrompt(agent, session.globalContext, taskPrompt, "Execution", parentAgent);
+        // Fetch Config
+        const configArray = await ctx.runQuery(api.config.getAllConfig);
+        const systemConfig: any = {};
+        configArray.forEach((c: any) => systemConfig[c.key] = c.value);
+
+        const { textPrompt, fileParts } = constructAgentPrompt(agent, session.globalContext, taskPrompt, systemConfig, "Execution", parentAgent);
 
         return {
             agentName: agent.name,
             model: agent.model || "gemini-1.5-flash-8b",
             systemPrompt: agent.system_prompt,
+
+            // Structured Breakdown for UX
+            context: {
+                masterGoal: session.masterGoal,
+                previousBlocksSummary: narrativeContext.length > 0 ? "Included" : "None",
+                vectorContext: "Not active for this block (no RAG step)", // Can enhance later
+                userVariables: session.globalContext
+            },
+
+            finalPrompt: textPrompt,
+
             files: agent.files?.map((f: any) => ({ name: f.name, mimeType: f.mime_type })) || [],
+            parentAgent: parentAgent ? { name: parentAgent.name, prompt: parentAgent.system_prompt } : null
+        };
+    }
+});
+
+export const generateStrategy = action({
+    args: {
+        agentId: v.id("agents"),
+        userContext: v.any(),
+        embeddingModel: v.optional(v.string()),
+        mode: v.optional(v.string()) // "DIRECTOR" or "ASSEMBLY"
+    },
+    handler: async (ctx, args) => {
+        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+        if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+
+        // 1. Fetch Agent
+        const agent: any = await ctx.runQuery(api.ai.getAgentDetails, { agentId: args.agentId });
+        if (!agent) throw new Error("Agent not found");
+
+        const genAI = new GoogleGenerativeAI(apiKey);
+
+        // 2. Perform Vector Search based on Context
+        const ctxString = `${args.userContext.arena} ${args.userContext.energy} ${args.userContext.profile?.currentIdentity || ""} ${args.userContext.physics?.theme || ""}`;
+        const embedModelName = args.embeddingModel || "text-embedding-004";
+        const embedModel = genAI.getGenerativeModel({ model: embedModelName });
+        const embedResult = await embedModel.embedContent(ctxString);
+
+        const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
+            vector: embedResult.embedding.values,
+            limit: 8
+        });
+
+        const chunkIds = searchResults.map(r => r._id);
+        const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
+        const knowledgeBase = chunks.map((c, i) => `[Source ${i + 1}]: ${c.text}`).join("\n\n");
+
+        // 3. Construct Blueprint Prompt
+        const isDirectorMode = args.mode === "DIRECTOR";
+
+        const prompt = `
+        === MISSION: ARCHITECTING THE BLUEPRINT ===
+        You are the 'Director' of this experience.
+        Your goal is to design a transformational session for the user based on their context.
+
+        === USER CONTEXT ===
+        Arena: ${args.userContext.arena}
+        Energy: ${args.userContext.energy}
+        Current Identity: ${args.userContext.profile?.currentIdentity || "Unknown"}
+        Target Identity: ${args.userContext.profile?.targetIdentity || "Unknown"}
+        Tactic: ${args.userContext.profile?.winningForce || "Unknown"}
+
+        === KNOWLEDGE BASE (YOUR EXPERTISE) ===
+        ${knowledgeBase}
+
+        === YOUR PERSONA ===
+        ${agent.system_prompt}
+
+        === INSTRUCTIONS ===
+        1. Analyze the User Context and Knowledge Base.
+        2. Define a "Master Manifesto" (The Core Strategy Sentence).
+        ${isDirectorMode
+                ? `3. Since we are in DIRECTOR MODE, create a Blueprint with EXACTLY ONE block called "Complete Script".
+                - This block will handle the entire generation in one go.
+                - The outcome should be "Full Transformation from Context A to Context B".
+                - Duration: "Full Session".`
+                : `3. Design a Step-by-Step Block Structure (The Assembly Line) to achieve this shift.
+                - Determine the optimal number of blocks (usually 3-5).
+                - Define the specific goal/outcome for each block.
+                - Give each block a creative name.`
+            }
+
+        OUTPUT FORMAT:
+        Return a valid JSON object ONLY:
+        {
+          "manifesto": "The single strategy sentence...",
+          "reasoning": "Why you designed this structure...",
+          "blocks": [
+            {
+              "name": "Creative Name",
+              "outcome": "Specific emotional/physiological goal...",
+              "duration": "e.g. 2 mins"
+            }
+          ]
+        }
+        `;
+
+        // 4. Generate
+        const modelId = agent.model || "gemini-1.5-flash-8b";
+        const model = genAI.getGenerativeModel({ model: modelId, generationConfig: { responseMimeType: "application/json" } });
+
+        // Fetch Config
+        const configArray = await ctx.runQuery(api.config.getAllConfig);
+        const systemConfig: any = {};
+        configArray.forEach((c: any) => systemConfig[c.key] = c.value);
+
+        const { fileParts } = constructAgentPrompt(agent, args.userContext, "", systemConfig, "Strategy");
+
+        const result = await model.generateContent([
+            ...fileParts,
+            { text: prompt }
+        ]);
+
+        return result.response.text();
+    }
+});
+
+export const searchVectors = action({
+    args: {
+        query: v.string(),
+        limit: v.optional(v.number())
+    },
+    handler: async (ctx, args) => {
+        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+        if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+
+        const genAI = new GoogleGenerativeAI(apiKey);
+        const model = genAI.getGenerativeModel({ model: "text-embedding-004" });
+
+        // 1. Embed Query
+        const embedResult = await model.embedContent(args.query);
+
+        // 2. Search
+        const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
+            vector: embedResult.embedding.values,
+            limit: args.limit || 5
+        });
+
+        // 3. Fetch Data
+        const chunkIds = searchResults.map(r => r._id);
+        const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
+
+        // Merge score
+        return chunks.map((c, i) => ({
+            ...c,
+            score: searchResults[i]?._score
+        }));
+    }
+});
+
+export const generateBatchVariations = action({
+    args: {
+        sessionId: v.id("sessions"),
+        blueprint: v.any(), // { blocks: [], manifesto: "" }
+        variationCount: v.optional(v.number()),
+        configOverrides: v.optional(v.any())
+    },
+    handler: async (ctx, args) => {
+        const checkSession = await ctx.runQuery(api.sessions.getSession, { id: args.sessionId });
+        if (checkSession?.status === "COMPLETED") {
+            console.log("Duplicate generation request ignored (already COMPLETED).");
+            return { success: false, message: "Duplicate execution prevented." };
+        }
+
+        await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Initializing Batch Generation Protocol..." });
+
+        const count = args.variationCount || 3;
+        const variations = ["A", "B", "C"].slice(0, count);
+
+        // Fetch Config
+        const configArray = await ctx.runQuery(api.config.getAllConfig);
+        const systemConfig: any = {};
+        configArray.forEach((c: any) => systemConfig[c.key] = c.value);
+
+        // Apply Overrides
+        if (args.configOverrides) {
+            Object.assign(systemConfig, args.configOverrides);
+        }
+
+        // 1. Fetch Session Data
+        const sessionData: any = await ctx.runQuery(api.sessions.getSession, { id: args.sessionId });
+        if (!sessionData) throw new Error("Session not found");
+
+        const { globalContext, orchestratorAgentId } = sessionData;
+        const { blocks, manifesto } = args.blueprint;
+
+        if (!blocks || blocks.length === 0) throw new Error("Blueprint has no blocks.");
+
+        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+        if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+        const genAI = new GoogleGenerativeAI(apiKey);
+
+        try {
+            const variationPromises = variations.map(async (variationLabel) => {
+                console.log(`Starting Variation ${variationLabel}...`);
+                await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `Starting Variation stream ${variationLabel}...` });
+
+                let chainContext = "";
+                const createdBlocksPayload = [];
+
+                for (let i = 0; i < blocks.length; i++) {
+                    const blockDef = blocks[i];
+                    const blockOrder = i + 1;
+
+                    await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Processing Block ${blockOrder}: ${blockDef.name}...` });
+
+                    // Determine Agent
+                    const agentId = blockDef.agentId || orchestratorAgentId;
+                    if (!agentId) throw new Error(`No agent for block ${blockOrder}`);
+
+                    const agent: any = await ctx.runQuery(api.ai.getAgentDetails, { agentId });
+                    const modelId = agent.model || "gemini-1.5-flash-8b";
+
+                    // Calculate Blueprint Summary
+                    const blueprintSummary = blocks.map((b: any, index: number) =>
+                        `Block ${index + 1}: ${b.name} (Goal: ${b.outcome})`
+                    ).join("\n");
+
+                    // Construct Prompt from Template
+                    let taskPrompt = systemConfig.batch_task_template || "";
+                    taskPrompt = taskPrompt
+                        .replace(/{{VARIATION_LABEL}}/g, variationLabel)
+                        .replace(/{{BLOCK_INDEX}}/g, blockOrder.toString())
+                        .replace(/{{TOTAL_BLOCKS}}/g, blocks.length.toString())
+                        .replace(/{{BLOCK_NAME}}/g, blockDef.name)
+                        .replace(/{{BLOCK_GOAL}}/g, blockDef.outcome)
+                        .replace(/{{BLOCK_DIRECTIVE}}/g, blockDef.customDirective || "Follow the goal.")
+                        .replace(/{{PRIOR_NARRATIVE}}/g, chainContext || "(No prior content - this is the opening)")
+                        .replace(/{{MASTER_STRATEGY}}/g, manifesto || sessionData.masterGoal)
+                        .replace(/{{BLUEPRINT_SUMMARY}}/g, blueprintSummary);
+
+                    // Fetch Parent
+                    let parentAgent = null;
+                    if (orchestratorAgentId && agentId !== orchestratorAgentId) {
+                        parentAgent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: orchestratorAgentId });
+                    }
+
+                    const { textPrompt, fileParts } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent);
+
+                    // Generate
+                    // Generate with Tool Loop (Max 3 turns)
+                    let toolTrace = "";
+                    let currentPromptParts: any[] = [...fileParts, { text: textPrompt }];
+                    let finalResponseText = "";
+
+                    const tools = [{
+                        functionDeclarations: [{
+                            name: "search_knowledge_base",
+                            description: "Search the vector database for specific knowledge, facts, or methodology when the provided context is insufficient.",
+                            parameters: {
+                                type: "OBJECT" as any,
+                                properties: {
+                                    query: { type: "STRING" as any, description: "The targeted search term or question." }
+                                },
+                                required: ["query"]
+                            }
+                        }]
+                    }];
+
+                    const model = genAI.getGenerativeModel({ model: modelId, tools: tools });
+
+                    // Simple Turn Loop
+                    for (let turn = 0; turn < 3; turn++) {
+                        await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Neural processing (Turn ${turn + 1})...` });
+
+                        const result = await model.generateContent(currentPromptParts);
+                        const response = result.response;
+                        const calls = response.functionCalls();
+
+                        if (calls && calls.length > 0) {
+                            // Handle Tools
+                            const call = calls[0]; // Handle first call for now
+                            if (call.name === "search_knowledge_base") {
+                                const query = (call.args as any).query;
+                                toolTrace += `[Turn ${turn}] Searched: "${query}"\n`;
+                                await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Agent invoking Tool: Search("${query}")...` });
+
+                                // Perform Search
+                                const embedModel = genAI.getGenerativeModel({ model: "text-embedding-004" });
+                                const embedResult = await embedModel.embedContent(query);
+                                const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
+                                    vector: embedResult.embedding.values,
+                                    limit: 5
+                                });
+                                const chunkIds = searchResults.map(r => r._id);
+                                const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
+                                const knowledgeResponse = chunks.map(c => c.text).join("\n\n");
+
+                                // Append History: 
+                                // 1. Model's Function Call
+                                currentPromptParts.push(response.candidates?.[0].content);
+                                // 2. Function Response
+                                currentPromptParts.push({
+                                    functionResponse: {
+                                        name: "search_knowledge_base",
+                                        response: { name: "search_knowledge_base", content: knowledgeResponse }
+                                    }
+                                });
+                            }
+                        } else {
+                            // Text Response - Final
+                            finalResponseText = response.text();
+                            break;
+                        }
+                    }
+
+                    if (!finalResponseText) finalResponseText = "Agent failed to generate text after tool loop.";
+
+                    await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Parsing neural response...` });
+
+                    // Parse
+                    let content = finalResponseText;
+                    let reasoning = toolTrace; // Start reasoning with tool trace
+                    try {
+                        const jsonMatch = finalResponseText.match(/\{[\s\S]*\}/);
+                        if (jsonMatch) {
+                            const parsed = JSON.parse(jsonMatch[0]);
+                            content = parsed.content || parsed.script || finalResponseText;
+                            reasoning = parsed.reasoning || "";
+                        }
+                    } catch (e) { console.log("JSON parse fail", e); }
+
+                    // Update Chain Context
+                    chainContext += `\n\n[Block ${blockOrder}]: ${content}`;
+
+                    // Payload
+                    createdBlocksPayload.push({
+                        sessionId: args.sessionId,
+                        name: blockDef.name,
+                        expectedOutcome: blockDef.outcome,
+                        orderIndex: i,
+                        variationId: variationLabel,
+                        variationLabel: `Option ${variationLabel}`,
+                        customDirective: blockDef.customDirective || "",
+                        generatedText: content,
+                        reasoning: reasoning,
+                        status: "COMPLETED",
+                        agentId: agentId,
+                        isLocked: false,
+                        templateId: undefined // Explicitly undefined if not using templates
+                    });
+                }
+                return createdBlocksPayload;
+            });
+
+            // 3. Wait for all variations
+            await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Awaiting parallel processing streams..." });
+            const nestedResults = await Promise.all(variationPromises);
+            const allNewBlocks = nestedResults.flat();
+
+            await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Persisting blocks to database..." });
+
+            // 4. Save to DB
+            for (const block of allNewBlocks) {
+                await ctx.runMutation(api.scripts.createBlockRaw, block);
+            }
+
+            await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Mission Execution Successful." });
+            await ctx.runMutation(api.sessions.markSessionComplete, { sessionId: args.sessionId });
+
+            return { success: true, count: allNewBlocks.length };
+        } catch (e: any) {
+            console.error("Failure in Generation Prompt", e);
+            await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `CRITICAL FAILURE: ${e.message}` });
+            // Mark complete anyway so user can retry
+            await ctx.runMutation(api.sessions.markSessionComplete, { sessionId: args.sessionId });
+            return { success: false, error: e.message };
+        }
+    }
+});
+
+export const compilePreviewPrompt = action({
+    args: {
+        agentId: v.id("agents"),
+        userContext: v.any(),
+        blockName: v.string(),
+        blockOutcome: v.string(),
+        blockDirective: v.string(),
+        masterGoal: v.string(),
+        orchestratorAgentId: v.optional(v.id("agents"))
+    },
+    handler: async (ctx, args) => {
+        // 1. Fetch Agent
+        const agent: any = await ctx.runQuery(api.ai.getAgentDetails, { agentId: args.agentId });
+        if (!agent) throw new Error("Agent not found");
+
+        const masterGoalContext = args.masterGoal ? `
+        === THE MASTER MANIFESTO (GOAL) ===
+        The User and Orchestrator have defined the following outcome for this entire script:
+        "${args.masterGoal}"
+        
+        EVERY WORD you write must align with this goal.
+        ` : "";
+
+        const taskPrompt = `
+        ${masterGoalContext}
+        
+        === STRUCTURAL POSITION ===
+        You are simulating a block generation in the "Factory Flow".
+        
+        BLOCK NAME: "${args.blockName}"
+        GOAL: "${args.blockOutcome}"
+        
+        DIRECTIVE: "${args.blockDirective}"
+        
+        INSTRUCTIONS:
+        - Generate the script content for this specific block.
+        - Strictly follow the directive.
+        - Use the provided User Context variables (sensation, persona, etc.) to fill in the variables in your mind or explicitly if requested.
+        - Output ONLY the script text for this block.
+        `;
+
+        // Fetch Parent (Orchestrator) if this block has a specific agent that is DIFFERENT from the orchestrator
+        let parentAgent = null;
+        if (args.orchestratorAgentId && args.agentId !== args.orchestratorAgentId) {
+            parentAgent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: args.orchestratorAgentId });
+        }
+
+        // Fetch Config
+        const configArray = await ctx.runQuery(api.config.getAllConfig);
+        const systemConfig: any = {};
+        configArray.forEach((c: any) => systemConfig[c.key] = c.value);
+
+        const { textPrompt } = constructAgentPrompt(agent, args.userContext, taskPrompt, systemConfig, "Preview", parentAgent);
+
+        return {
+            agentName: agent.name,
+            systemPrompt: agent.system_prompt,
             finalUserPrompt: textPrompt
+        };
+    }
+});
+
+export const previewBatchConstruct = action({
+    args: {
+        sessionId: v.id("sessions"),
+        blueprint: v.any(), // { blocks: [], manifesto: "" }
+        mode: v.optional(v.string()), // "DIRECTOR" or "ASSEMBLY"
+        configOverrides: v.optional(v.any()),
+        skipProbe: v.optional(v.boolean())
+    },
+    handler: async (ctx, args) => {
+        console.log(`[PreviewBatch] Called with mode=${args.mode}, skipProbe=${args.skipProbe}`);
+
+        // Fetch Config
+        const configArray = await ctx.runQuery(api.config.getAllConfig);
+        const systemConfig: any = {};
+        configArray.forEach((c: any) => systemConfig[c.key] = c.value);
+
+        // Apply Overrides
+        if (args.configOverrides) {
+            Object.assign(systemConfig, args.configOverrides);
+        }
+
+        // 1. Fetch Session Data
+        const sessionData: any = await ctx.runQuery(api.sessions.getSession, { id: args.sessionId });
+        if (!sessionData) throw new Error("Session not found");
+
+        const { globalContext, orchestratorAgentId } = sessionData;
+        if (!args.blueprint) return { fullPrompt: "No blueprint provided." };
+        const { blocks, manifesto } = args.blueprint;
+
+        if (!blocks || blocks.length === 0) return { fullPrompt: "No blocks defined in blueprint." };
+
+        // 2. Select the "Representative" Block (usually the first one)
+        // In Director Mode, there's only one block anyway.
+        const firstBlock = blocks[0];
+        const agentId = firstBlock.agentId || orchestratorAgentId;
+
+        if (!agentId) return { fullPrompt: "No agent assigned to the first block." };
+
+        const agent: any = await ctx.runQuery(api.ai.getAgentDetails, { agentId });
+        if (!agent) return { fullPrompt: "Agent details not found." };
+
+        // 3. Construct the exact prompt structure as used in generateBatchVariations
+        const variationLabel = "A";
+
+        // Calculate Blueprint Summary
+        const blueprintSummary = blocks.map((b: any, index: number) =>
+            `Block ${index + 1}: ${b.name} (Goal: ${b.outcome})`
+        ).join("\n");
+
+        const taskPromptRaw = systemConfig.batch_task_template || "";
+        const taskPrompt = taskPromptRaw
+            .replace(/{{VARIATION_LABEL}}/g, variationLabel)
+            .replace(/{{BLOCK_INDEX}}/g, "1")
+            .replace(/{{TOTAL_BLOCKS}}/g, blocks.length.toString())
+            .replace(/{{BLOCK_NAME}}/g, firstBlock.name)
+            .replace(/{{BLOCK_GOAL}}/g, firstBlock.outcome)
+            .replace(/{{BLOCK_DIRECTIVE}}/g, firstBlock.customDirective || "Follow the goal.")
+            .replace(/{{PRIOR_NARRATIVE}}/g, "(This is the opening block, so no prior narrative yet. Future blocks will append previous outputs here.)")
+            .replace(/{{MASTER_STRATEGY}}/g, manifesto || sessionData.masterGoal)
+            .replace(/{{BLUEPRINT_SUMMARY}}/g, blueprintSummary);
+
+        // Fetch Parent
+        let parentAgent = null;
+        if (orchestratorAgentId && agentId !== orchestratorAgentId) {
+            parentAgent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: orchestratorAgentId });
+        }
+
+
+
+        const { textPrompt, fileParts, promptSections } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent);
+
+        // 4. Transform Files
+        const filesOnly: { name: string; type: string; source: string }[] = (agent.files || []).map((f: any) => ({ name: f.name, type: f.mime_type, source: `Agent: ${agent.name}` }));
+        const parentFilesOnly: { name: string; type: string; source: string }[] = parentAgent ? (parentAgent.files || []).map((f: any) => ({ name: f.name, type: f.mime_type, source: `Director: ${parentAgent.name}` })) : [];
+        const allContextFiles = [...parentFilesOnly, ...filesOnly];
+
+        // 5. AGENTIC DRY RUN (Tool Probe)
+        // We ask the AI: "Given this prompt and these tools, what would you do first?"
+        let vectorSources: any[] = [];
+        let agentTrace = "Agent decided no search was required.";
+        let isProbed = false;
+
+        if (!args.skipProbe) {
+            try {
+                const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+                if (apiKey) {
+                    const genAI = new GoogleGenerativeAI(apiKey);
+                    const model = genAI.getGenerativeModel({
+                        model: agent.model || "gemini-1.5-flash-8b",
+                        tools: [{
+                            functionDeclarations: [{
+                                name: "search_knowledge_base",
+                                description: "Search the vector database for specific knowledge, facts, or methodology when the provided context is insufficient.",
+                                parameters: {
+                                    type: "OBJECT" as any, // TS coercion for Gemini SDK
+                                    properties: {
+                                        query: {
+                                            type: "STRING" as any,
+                                            description: "The targeted search term or question."
+                                        }
+                                    },
+                                    required: ["query"]
+                                }
+                            }]
+                        }]
+                    });
+
+                    // Send the package. The model will either write text OR call the function.
+                    const result = await model.generateContent([
+                        ...fileParts,
+                        { text: textPrompt }
+                    ]);
+
+                    const response = result.response;
+                    const calls = response.functionCalls();
+
+                    if (calls && calls.length > 0) {
+                        const call = calls[0];
+                        if (call.name === "search_knowledge_base") {
+                            const query = (call.args as any).query;
+                            agentTrace = `Agent invoked search tool with query: "${query}"`;
+
+                            // Execute the search to show the user what WOULD be found
+                            const embedModel = genAI.getGenerativeModel({ model: "text-embedding-004" });
+                            const embedResult = await embedModel.embedContent(query);
+
+                            const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
+                                vector: embedResult.embedding.values,
+                                limit: 5
+                            });
+
+                            const chunkIds = searchResults.map(r => r._id);
+                            const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
+
+                            vectorSources = chunks.map((c, i) => ({
+                                text: c.text.substring(0, 150) + "...",
+                                fullText: c.text,
+                                score: searchResults[i]._score,
+                                source: `Tool: "${query}"`
+                            }));
+                        }
+                    }
+                    isProbed = true;
+                }
+            } catch (e) {
+                console.error("Dry Run Failed", e);
+                agentTrace = "Dry Run Error: " + (e as Error).message;
+            }
+        } else {
+            agentTrace = "Standby: Click 'Initiate Audit' to probe agent tool usage.";
+            isProbed = false;
+        }
+
+        return {
+            agentName: agent.name,
+            systemPrompt: agent.system_prompt,
+            fullPrompt: textPrompt,
+            contextFiles: allContextFiles, // PDF Context
+            vectorSources: vectorSources,   // RAG Context (from Tool)
+            toolTrace: agentTrace,          // Audit Log
+            promptSections: promptSections,
+            config: systemConfig,
+            isProbed: isProbed
         };
     }
 });

@@ -83,3 +83,15 @@ export const updateIngestionProgress = internalMutation({
         });
     }
 });
+
+export const startIngestion = mutation({
+    args: {
+        fileId: v.id("files"),
+        embeddingModel: v.optional(v.string()),
+        extractionModel: v.optional(v.string())
+    },
+    handler: async (ctx, args) => {
+        await ctx.scheduler.runAfter(0, internal.ingest.ingestFileInternal, args);
+        return { success: true, message: "Ingestion started in background." };
+    }
+});

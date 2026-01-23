@@ -1,6 +1,6 @@
 "use client";
 
-import { useStudioStore } from "../studio/useStudioStore";
+import { useStudioStore } from "./useStudioStore";
 import { cn } from "@/lib/utils";
 import { CheckCircle2 } from "lucide-react";
 

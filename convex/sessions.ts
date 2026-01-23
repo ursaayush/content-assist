@@ -4,9 +4,17 @@ import { mutation, query } from "./_generated/server";
 export const createSession = mutation({
     args: {
         userId: v.string(),
+        title: v.optional(v.string()),
         globalContext: v.object({
             arena: v.string(),
             energy: v.string(),
+            targetState: v.optional(v.string()), // Added
+            hook: v.optional(v.string()), // Added
+            constraints: v.optional(v.object({ // Added
+                time: v.optional(v.string()),
+                budget: v.optional(v.string()),
+                taboos: v.optional(v.string()),
+            })),
             profile: v.object({
                 persona: v.string(),
                 reaction: v.string(),
@@ -25,7 +33,8 @@ export const createSession = mutation({
         // Just create the shell. No blocks yet. This allows "Planning Mode".
         const sessionId = await ctx.db.insert("sessions", {
             userId: args.userId,
-            status: "PLANNING",
+            title: args.title,
+            status: "INITIALIZED",
             globalContext: args.globalContext,
             created_at: Date.now(),
         });
@@ -34,12 +43,72 @@ export const createSession = mutation({
     },
 });
 
+export const updateSessionContext = mutation({
+    args: {
+        sessionId: v.id("sessions"),
+        context: v.object({
+            arena: v.string(),
+            energy: v.string(),
+            targetState: v.optional(v.string()), // Added
+            hook: v.optional(v.string()), // Added
+            constraints: v.optional(v.object({ // Added
+                time: v.optional(v.string()),
+                budget: v.optional(v.string()),
+                taboos: v.optional(v.string()),
+            })),
+            profile: v.object({
+                currentIdentity: v.string(),
+                winningForce: v.string(),
+                persona: v.optional(v.string()),
+                reaction: v.optional(v.string()),
+                targetIdentity: v.optional(v.string()),
+            }),
+            physics: v.object({
+                sensation: v.string(),
+                theme: v.optional(v.string()),
+                breathType: v.optional(v.string()),
+            }),
+        }),
+        directorId: v.optional(v.id("agents"))
+    },
+    handler: async (ctx, args) => {
+        const patch: any = {
+            globalContext: {
+                ...args.context,
+                profile: {
+                    ...args.context.profile,
+                    persona: args.context.profile.persona || "Autopilot",
+                    reaction: args.context.profile.reaction || "Observe",
+                    targetIdentity: args.context.profile.targetIdentity || "Visionary"
+                },
+                physics: {
+                    ...args.context.physics,
+                    theme: args.context.physics.theme || "General",
+                    breathType: args.context.physics.breathType || "Deep"
+                }
+            }
+        };
+
+        if (args.directorId) {
+            patch.orchestratorAgentId = args.directorId;
+            patch.globalAgentId = args.directorId;
+        }
+
+        await ctx.db.patch(args.sessionId, patch);
+    }
+});
+
 export const finalizeBlueprint = mutation({
     args: {
         sessionId: v.id("sessions"),
         masterGoal: v.string(),
         orchestratorAgentId: v.id("agents"),
-        blockStructure: v.array(v.string()), // e.g. ["The Mirror", "The Interrupt"]
+        // Dynamic Blocks from AI
+        blocks: v.array(v.object({
+            name: v.string(),
+            outcome: v.string(),
+            duration: v.optional(v.string())
+        })),
     },
     handler: async (ctx, args) => {
         const session = await ctx.db.get(args.sessionId);
@@ -50,40 +119,25 @@ export const finalizeBlueprint = mutation({
             status: "ASSEMBLING",
             masterGoal: args.masterGoal,
             orchestratorAgentId: args.orchestratorAgentId,
-            globalAgentId: args.orchestratorAgentId, // syncing for backward compat if needed
+            globalAgentId: args.orchestratorAgentId,
         });
 
-        // 2. Fetch Templates to map names -> IDs
-        // Note: Ideally blockTemplates has a "key" or "slug". For now using Name matching or assuming seeded order is risky.
-        // Let's filtering by name.
-        const allTemplates = await ctx.db.query("blockTemplates").collect();
-        const templateMap = new Map(allTemplates.map(t => [t.name, t]));
-
-        // 3. Create Script Blocks (The Assembly Line)
+        // 2. Create Script Blocks (The Assembly Line)
         // Clear existing just in case
         const existing = await ctx.db.query("scriptBlocks").withIndex("by_session", q => q.eq("sessionId", args.sessionId)).collect();
         for (const e of existing) await ctx.db.delete(e._id);
 
-        for (let i = 0; i < args.blockStructure.length; i++) {
-            const blockName = args.blockStructure[i];
-            const template = templateMap.get(blockName);
-
-            if (!template) {
-                console.warn(`Template '${blockName}' not found in DB. Skipping.`);
-                continue;
-            }
+        for (let i = 0; i < args.blocks.length; i++) {
+            const blockData = args.blocks[i];
 
             await ctx.db.insert("scriptBlocks", {
                 sessionId: args.sessionId,
-                templateId: template._id,
                 orderIndex: i,
-                customDirective: template.defaultDirective,
-                agentId: args.orchestratorAgentId, // Default to Orchestrator until overridden? Or should we leave undefined? Schema says optional.
-                // Actually, let's leave it undefined so it inherits from session unless explicitly assigned.
-                // But wait, the schema update comment said "Ensure agentId is required (or falls back)".
-                // Updated schema kept it optional. Let's pass the orchestrator ID if we want specific control, or inherit. 
-                // Let's inherit for now to keep it clean.
-                // agentId: args.orchestratorAgentId, 
+                name: blockData.name,
+                expectedOutcome: blockData.outcome,
+                customDirective: blockData.duration ? `Duration: ${blockData.duration}` : "", // Store duration in directive for now or enhance schema
+
+                agentId: args.orchestratorAgentId, // Inherit Orchestrator by default
                 isLocked: false,
                 status: "PENDING",
             });
@@ -195,5 +249,102 @@ export const saveAssembly = mutation({
         }
 
         return sessionId;
+    }
+});
+
+
+
+export const updateSessionStrategy = mutation({
+    args: {
+        sessionId: v.id("sessions"),
+        strategy: v.string(),
+    },
+    handler: async (ctx, args) => {
+        await ctx.db.patch(args.sessionId, {
+            masterGoal: args.strategy,
+            status: "PLANNING" // Strategy Generated -> Planning Phase
+        });
+    }
+});
+export const addSessionLog = mutation({
+    args: { sessionId: v.id("sessions"), message: v.string() },
+    handler: async (ctx, args) => {
+        await ctx.db.insert("session_logs", {
+            sessionId: args.sessionId,
+            message: args.message,
+            timestamp: Date.now()
+        });
+    }
+});
+
+export const getLogs = query({
+    args: { sessionId: v.id("sessions") },
+    handler: async (ctx, args) => {
+        const logs = await ctx.db
+            .query("session_logs")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .order("asc")
+            .collect();
+        return logs.map(l => l.message);
+    }
+});
+
+export const markSessionComplete = mutation({
+    args: { sessionId: v.id("sessions") },
+    handler: async (ctx, args) => {
+        await ctx.db.patch(args.sessionId, {
+            status: "COMPLETED",
+            jobStatus: "Complete"
+        });
+    }
+});
+
+export const resetSession = mutation({
+    args: { sessionId: v.id("sessions") },
+    handler: async (ctx, args) => {
+        // 1. Reset Session Status
+        await ctx.db.patch(args.sessionId, {
+            status: "ASSEMBLING",
+            jobStatus: "Initializing Re-Generation..."
+        });
+
+        // 2. Clear Logs
+        const logs = await ctx.db
+            .query("session_logs")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .collect();
+        for (const log of logs) {
+            await ctx.db.delete(log._id);
+        }
+
+        // 3. Clear Blocks (Regenerating fresh)
+        const blocks = await ctx.db
+            .query("scriptBlocks")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .collect();
+        for (const block of blocks) {
+            await ctx.db.delete(block._id);
+        }
+    }
+});
+
+export const abortSession = mutation({
+    args: { sessionId: v.id("sessions") },
+    handler: async (ctx, args) => {
+        // 1. Reset Session Status and Clear Strategy
+        await ctx.db.patch(args.sessionId, {
+            status: "INITIALIZED",
+            jobStatus: "Reset by User",
+            masterGoal: "", // Clear strategy to force UI back to Context view
+        });
+
+        // 2. Delete all script blocks (Result of previous planning)
+        const blocks = await ctx.db
+            .query("scriptBlocks")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .collect();
+        for (const block of blocks) {
+            await ctx.db.delete(block._id);
+        }
     }
 });

@@ -1,6 +1,6 @@
 "use node";
 
-import { action } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
 import { v } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { GoogleGenerativeAI } from "@google/generative-ai";
@@ -41,7 +41,7 @@ function splitTextIntoChunks(text: string, chunkSize: number, overlap: number): 
 
 // --- Actions ---
 
-export const ingestFile = action({
+export const ingestFileInternal = internalAction({
     args: {
         fileId: v.id("files"),
         embeddingModel: v.optional(v.string()),
@@ -93,9 +93,9 @@ export const ingestFile = action({
             console.error(`Gemini Text Extraction with ${MODEL_NAME} failed:`, e);
 
             // Fallback to Pro if Flash not found
-            console.log("Attempting fallback to gemini-1.5-pro...");
+            console.log("Attempting fallback to gemini-1.5-pro-001...");
             try {
-                const modelPro = genAI.getGenerativeModel({ model: "gemini-1.5-pro" });
+                const modelPro = genAI.getGenerativeModel({ model: "gemini-1.5-pro-001" });
                 const resultPro = await modelPro.generateContent([
                     {
                         fileData: {
@@ -201,3 +201,5 @@ export const search = action({
         }));
     }
 });
+
+

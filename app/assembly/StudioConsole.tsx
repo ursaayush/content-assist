@@ -2,8 +2,8 @@
 
 import ConsoleNav from "./ConsoleNav";
 import BiologyPanel from "./BiologyPanel";
-import ConstructorPanel from "./ConstructorPanel";
-import RenderPanel from "./RenderPanel";
+import ConstructorPanel from "./TimelinePanel";
+import RenderPanel from "./BrainPanel";
 
 export default function StudioConsole({ sessionId }: { sessionId?: string }) {
     return (
