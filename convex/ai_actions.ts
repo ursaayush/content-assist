@@ -18,7 +18,7 @@ import { constructAgentPrompt as buildPrompt, parseAIResponse, getSearchToolDefi
 // Helper to construct prompt
 // Helper to construct prompt
 // Helper to construct prompt
-const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, systemConfig: any, phase?: string, parentAgent?: any): { textPrompt: string; fileParts: any[]; promptSections: any[] } => {
+const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, systemConfig: any, phase?: string, parentAgent?: any, excludedFileIds?: string[]): { textPrompt: string; fileParts: any[]; promptSections: any[] } => {
     const sections = [];
 
     const GLOBAL_CONTEXT = systemConfig.global_mission || "Global Mission Missing";
@@ -70,14 +70,17 @@ const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, 
 
     // Merge files from both parent (global director) and child (block) agents
     // Parent agent files are typically "methodology PDFs" that should be available to all blocks
-    const childFiles = agent.files?.map((f: any) => ({
+    // Filter out excluded files based on ID or name
+    const excludedSet = new Set(excludedFileIds || []);
+
+    const childFiles = agent.files?.filter((f: any) => !excludedSet.has(f._id) && !excludedSet.has(f.name)).map((f: any) => ({
         fileData: {
             mimeType: f.mime_type,
             fileUri: f.gemini_uri
         }
     })) || [];
 
-    const parentFiles = parentAgent?.files?.map((f: any) => ({
+    const parentFiles = parentAgent?.files?.filter((f: any) => !excludedSet.has(f._id) && !excludedSet.has(f.name)).map((f: any) => ({
         fileData: {
             mimeType: f.mime_type,
             fileUri: f.gemini_uri
@@ -626,7 +629,9 @@ export const generateBatchVariations = action({
         sessionId: v.id("sessions"),
         blueprint: v.any(), // { blocks: [], manifesto: "" }
         variationCount: v.optional(v.number()),
-        configOverrides: v.optional(v.any())
+        configOverrides: v.optional(v.any()),
+        excludedFileIds: v.optional(v.array(v.string())), // Files to exclude from AI request
+        editedSections: v.optional(v.any()) // Custom prompt section overrides { index: content }
     },
     handler: async (ctx, args) => {
         const checkSession = await ctx.runQuery(api.sessions.getSession, { id: args.sessionId });
@@ -708,7 +713,7 @@ export const generateBatchVariations = action({
                         parentAgent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: orchestratorAgentId });
                     }
 
-                    const { textPrompt, fileParts } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent);
+                    const { textPrompt, fileParts } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent, args.excludedFileIds);
 
                     // Generate
                     // Generate with Tool Loop (Max 3 turns)

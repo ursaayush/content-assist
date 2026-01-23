@@ -67,8 +67,10 @@ export default function MissionPage() {
     const [isPreviewOpen, setIsPreviewOpen] = useState(false);
     const [previewLoading, setPreviewLoading] = useState<string | null>(null);
 
-    // Audit Tab State
+    // Audit State
     const [auditTab, setAuditTab] = useState<"context" | "prompt">("context");
+    const [excludedFileIds, setExcludedFileIds] = useState<Set<string>>(new Set()); // Files to exclude from AI request
+    const [editableSections, setEditableSections] = useState<Record<number, string>>({}); // Editable prompt sections
 
     const compilePreview = useAction(api.ai_actions.compilePreviewPrompt);
 
@@ -316,6 +318,7 @@ export default function MissionPage() {
         setStep("AUDIT");
     };
 
+
     // State for Editable Config
     const [editableConfig, setEditableConfig] = useState<any>({});
 
@@ -324,11 +327,38 @@ export default function MissionPage() {
         if (confirmPreviewData?.config) {
             setEditableConfig((prev: any) => ({ ...confirmPreviewData.config, ...prev })); // Keep edits if re-previewing
         }
+        // Also initialize editable sections from preview data
+        if (confirmPreviewData?.promptSections) {
+            const sections: Record<number, string> = {};
+            confirmPreviewData.promptSections.forEach((s: any, i: number) => {
+                sections[i] = s.content;
+            });
+            setEditableSections(sections);
+        }
     }, [confirmPreviewData]);
 
     const handleConfigChange = (key: string, value: string) => {
         setEditableConfig((prev: any) => ({ ...prev, [key]: value }));
     };
+
+    // Toggle file inclusion/exclusion
+    const toggleFileExclusion = (fileId: string) => {
+        setExcludedFileIds(prev => {
+            const next = new Set(prev);
+            if (next.has(fileId)) {
+                next.delete(fileId);
+            } else {
+                next.add(fileId);
+            }
+            return next;
+        });
+    };
+
+    // Handle inline section editing
+    const handleSectionEdit = (index: number, content: string) => {
+        setEditableSections(prev => ({ ...prev, [index]: content }));
+    };
+
 
     // HANDLER: Refresh Compile (No AI Probe - just recompile prompts with config changes)
     const handleRefreshPreview = () => {
@@ -427,7 +457,9 @@ export default function MissionPage() {
                 sessionId: sessionId as any,
                 blueprint: generatedBlueprint,
                 variationCount: strategyMode === "DIRECTOR" ? 1 : 3,
-                configOverrides: editableConfig // PASS OVERRIDES
+                configOverrides: editableConfig,
+                excludedFileIds: Array.from(excludedFileIds), // Files to exclude from AI request
+                editedSections: Object.keys(editableSections).length > 0 ? editableSections : undefined // Custom prompt edits
             });
 
             updateContext({ arena, energy, profile: { currentIdentity } } as any);
@@ -691,8 +723,6 @@ export default function MissionPage() {
                                         <Button variant="ghost" size="sm" onClick={() => router.push(`/dashboard/export?sessionId=${sessionId}`)} className="text-muted-foreground hover:text-primary">
                                             <Package className="w-4 h-4 mr-2" /> Export
                                         </Button>
-                                        <div className="h-4 w-px bg-border mx-2" />
-                                        <Button variant="outline" size="sm" onClick={handleRefreshPreview}><RefreshCw className="w-4 h-4 mr-2" /> Refresh</Button>
                                     </div>
                                 </div>
                             )}
@@ -734,254 +764,240 @@ export default function MissionPage() {
                                     </div>
                                 </div>
                             ) : (
-                                // AUDIT MODE VIEW
-                                <div className="flex-1 flex flex-row overflow-hidden bg-background">
-                                    {/* LEFT PANEL: CONTROL CENTER (30% width) */}
-                                    <div className="w-[30%] min-w-[280px] border-r border-border flex flex-col bg-card/30">
-                                        {/* Panel Header */}
-                                        <div className="px-4 py-3 border-b border-border bg-muted/30 shrink-0">
-                                            <h3 className="font-bold text-sm uppercase tracking-wider text-foreground flex items-center gap-2">
-                                                <Hammer className="w-4 h-4 text-primary" />
-                                                Control Center
-                                            </h3>
-                                            <p className="text-xs text-muted-foreground mt-1">Override system instructions</p>
-                                        </div>
-
-                                        {/* Config Fields */}
-                                        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                                            {editableConfig && Object.keys(editableConfig).length > 0 ? (
-                                                Object.entries(editableConfig).map(([key, value]: any) => (
-                                                    <div key={key} className="space-y-2 p-3 rounded-lg bg-muted/20 border border-border hover:border-primary/30 transition-colors">
-                                                        <Label className="text-xs font-semibold uppercase tracking-wide text-primary flex items-center gap-2">
-                                                            <div className="w-1.5 h-1.5 rounded-full bg-primary" />
-                                                            {key.replace(/_/g, " ")}
-                                                        </Label>
-                                                        <Textarea
-                                                            className="font-mono text-xs bg-background min-h-[100px] border-border focus:border-primary resize-none"
-                                                            value={value}
-                                                            onChange={(e) => handleConfigChange(key, e.target.value)}
-                                                        />
+                                // AUDIT MODE VIEW - SIMPLIFIED (Full width, editable prompts, file toggles)
+                                <div className="flex-1 bg-slate-950 overflow-hidden flex flex-col">
+                                    {/* Dashboard Header with Stats */}
+                                    <div className="px-5 py-4 border-b border-slate-800 bg-slate-900/50 shrink-0">
+                                        <div className="flex items-center justify-between">
+                                            <div className="flex items-center gap-4">
+                                                <h3 className="font-bold text-sm uppercase tracking-wider text-slate-200 flex items-center gap-2">
+                                                    <Eye className="w-4 h-4 text-blue-400" />
+                                                    System Audit
+                                                </h3>
+                                                {/* Status Badges */}
+                                                <div className="flex items-center gap-2">
+                                                    <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-blue-950/50 border border-blue-900/50">
+                                                        <Package className="w-3 h-3 text-blue-400" />
+                                                        <span className="text-[10px] font-mono text-blue-400">
+                                                            {(confirmPreviewData?.contextFiles?.length || 0) - excludedFileIds.size} / {confirmPreviewData?.contextFiles?.length || 0} PDFs
+                                                        </span>
                                                     </div>
-                                                ))
-                                            ) : (
-                                                <div className="flex flex-col items-center justify-center h-32 text-muted-foreground">
-                                                    <Loader2 className="animate-spin w-6 h-6 mb-2" />
-                                                    <span className="text-sm">Loading Configuration...</span>
+                                                    <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-amber-950/50 border border-amber-900/50">
+                                                        <Zap className="w-3 h-3 text-amber-400" />
+                                                        <span className="text-[10px] font-mono text-amber-400">{confirmPreviewData?.vectorSources?.length || 0} Vectors</span>
+                                                    </div>
+                                                    {excludedFileIds.size > 0 && (
+                                                        <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-red-950/50 border border-red-900/50">
+                                                            <X className="w-3 h-3 text-red-400" />
+                                                            <span className="text-[10px] font-mono text-red-400">{excludedFileIds.size} Excluded</span>
+                                                        </div>
+                                                    )}
                                                 </div>
-                                            )}
+                                            </div>
+                                            {/* Audit Action Button */}
+                                            <button
+                                                onClick={handleInitiateAudit}
+                                                className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg uppercase tracking-wider transition-all ${confirmPreviewData?.isProbed
+                                                    ? "bg-green-900/50 text-green-400 hover:bg-green-800/50 border border-green-700/50"
+                                                    : "bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/20"
+                                                    }`}
+                                            >
+                                                <Zap className="w-4 h-4" />
+                                                {confirmPreviewData?.isProbed ? "Re-Audit" : "Probe RAG"}
+                                            </button>
                                         </div>
 
-                                        {/* Quick Actions */}
-                                        <div className="p-4 border-t border-border shrink-0 space-y-2">
-                                            <Button variant="outline" size="sm" onClick={handleRefreshPreview} className="w-full justify-start">
-                                                <RefreshCw className="w-4 h-4 mr-2" /> Refresh Compile
-                                            </Button>
+                                        {/* Tab Navigation */}
+                                        <div className="flex gap-1 mt-4">
+                                            <button
+                                                onClick={() => setAuditTab("context")}
+                                                className={`px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg transition-all ${auditTab === "context"
+                                                    ? "bg-slate-800 text-slate-200 border-t border-l border-r border-slate-700"
+                                                    : "text-slate-500 hover:text-slate-300 hover:bg-slate-800/50"
+                                                    }`}
+                                            >
+                                                <Package className="w-3 h-3 inline mr-2" />
+                                                Context Sources
+                                            </button>
+                                            <button
+                                                onClick={() => setAuditTab("prompt")}
+                                                className={`px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg transition-all ${auditTab === "prompt"
+                                                    ? "bg-slate-800 text-slate-200 border-t border-l border-r border-slate-700"
+                                                    : "text-slate-500 hover:text-slate-300 hover:bg-slate-800/50"
+                                                    }`}
+                                            >
+                                                <Map className="w-3 h-3 inline mr-2" />
+                                                Compiled Prompt (Editable)
+                                            </button>
                                         </div>
                                     </div>
 
-                                    {/* RIGHT PANEL: INTELLIGENCE DASHBOARD (70% width) */}
-                                    <div className="flex-1 bg-slate-950 overflow-hidden flex flex-col">
-                                        {/* Dashboard Header with Stats */}
-                                        <div className="px-5 py-4 border-b border-slate-800 bg-slate-900/50 shrink-0">
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center gap-4">
-                                                    <h3 className="font-bold text-sm uppercase tracking-wider text-slate-200 flex items-center gap-2">
-                                                        <Eye className="w-4 h-4 text-blue-400" />
-                                                        Intelligence Dashboard
-                                                    </h3>
-                                                    {/* Status Badges */}
-                                                    <div className="flex items-center gap-2">
-                                                        <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-blue-950/50 border border-blue-900/50">
-                                                            <Package className="w-3 h-3 text-blue-400" />
-                                                            <span className="text-[10px] font-mono text-blue-400">{confirmPreviewData?.contextFiles?.length || 0} PDFs</span>
+                                    {/* Tab Content */}
+                                    <div className="flex-1 overflow-hidden">
+                                        {auditTab === "context" ? (
+                                            /* CONTEXT SOURCES TAB */
+                                            <div className="h-full flex">
+                                                {/* PDFs Column - WITH TOGGLE SWITCHES */}
+                                                <div className="w-1/2 border-r border-slate-800 p-4 overflow-y-auto">
+                                                    <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-800">
+                                                        <div className="flex items-center gap-2">
+                                                            <Package className="w-4 h-4 text-blue-400" />
+                                                            <h4 className="text-xs font-bold uppercase tracking-wider text-blue-400">Context Injection (PDFs)</h4>
                                                         </div>
-                                                        <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-amber-950/50 border border-amber-900/50">
-                                                            <Zap className="w-3 h-3 text-amber-400" />
-                                                            <span className="text-[10px] font-mono text-amber-400">{confirmPreviewData?.vectorSources?.length || 0} Vectors</span>
-                                                        </div>
-                                                        {confirmPreviewData?.isProbed && (
-                                                            <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-green-950/50 border border-green-900/50">
-                                                                <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
-                                                                <span className="text-[10px] font-mono text-green-400">Probed</span>
+                                                        <span className="text-[10px] text-slate-500">Toggle files to include/exclude from AI request</span>
+                                                    </div>
+                                                    <div className="space-y-3">
+                                                        {confirmPreviewData?.contextFiles && Array.isArray(confirmPreviewData.contextFiles) && confirmPreviewData?.contextFiles.length > 0 ? (
+                                                            confirmPreviewData.contextFiles.map((file: any, idx: number) => {
+                                                                const fileId = file.id || file.name || `file-${idx}`;
+                                                                const isExcluded = excludedFileIds.has(fileId);
+                                                                return (
+                                                                    <div
+                                                                        key={idx}
+                                                                        className={`p-3 rounded-lg border transition-all cursor-pointer ${isExcluded
+                                                                            ? "bg-slate-950 border-slate-800 opacity-50"
+                                                                            : "bg-slate-900/80 border-blue-800 hover:border-blue-600"
+                                                                            }`}
+                                                                        onClick={() => toggleFileExclusion(fileId)}
+                                                                    >
+                                                                        <div className="flex items-start gap-3">
+                                                                            {/* Toggle Switch */}
+                                                                            <div className={`w-10 h-6 rounded-full flex items-center px-0.5 transition-colors shrink-0 ${isExcluded ? "bg-slate-700" : "bg-blue-600"
+                                                                                }`}>
+                                                                                <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${isExcluded ? "translate-x-0" : "translate-x-4"
+                                                                                    }`} />
+                                                                            </div>
+                                                                            <div className="flex-1 min-w-0">
+                                                                                <div className={`text-sm font-medium truncate ${isExcluded ? "text-slate-500 line-through" : "text-slate-200"}`}>
+                                                                                    {file.name}
+                                                                                </div>
+                                                                                <div className="flex items-center gap-2 mt-1">
+                                                                                    <span className={`text-[10px] px-1.5 py-0.5 rounded uppercase ${isExcluded ? "bg-slate-800 text-slate-600" : "bg-blue-950 text-blue-400"
+                                                                                        }`}>
+                                                                                        {file.type?.split('/')[1] || 'file'}
+                                                                                    </span>
+                                                                                    <span className="text-[10px] text-slate-600 truncate">{file.source}</span>
+                                                                                </div>
+                                                                            </div>
+                                                                            {isExcluded && (
+                                                                                <span className="text-[10px] text-red-400 bg-red-950/50 px-2 py-0.5 rounded">EXCLUDED</span>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })
+                                                        ) : (
+                                                            <div className="flex flex-col items-center justify-center py-12 text-center">
+                                                                <Package className="w-8 h-8 text-slate-700 mb-2" />
+                                                                <span className="text-xs text-slate-600">No files attached to agent</span>
                                                             </div>
                                                         )}
                                                     </div>
                                                 </div>
-                                                {/* Audit Action Button */}
-                                                <button
-                                                    onClick={handleInitiateAudit}
-                                                    className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg uppercase tracking-wider transition-all ${confirmPreviewData?.isProbed
-                                                        ? "bg-green-900/50 text-green-400 hover:bg-green-800/50 border border-green-700/50"
-                                                        : "bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/20"
-                                                        }`}
-                                                >
-                                                    <Zap className="w-4 h-4" />
-                                                    {confirmPreviewData?.isProbed ? "Re-Audit RAG" : "Initiate Audit"}
-                                                </button>
-                                            </div>
 
-                                            {/* Tab Navigation */}
-                                            <div className="flex gap-1 mt-4">
-                                                <button
-                                                    onClick={() => setAuditTab("context")}
-                                                    className={`px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg transition-all ${auditTab === "context"
-                                                        ? "bg-slate-800 text-slate-200 border-t border-l border-r border-slate-700"
-                                                        : "text-slate-500 hover:text-slate-300 hover:bg-slate-800/50"
-                                                        }`}
-                                                >
-                                                    <Package className="w-3 h-3 inline mr-2" />
-                                                    Context Sources
-                                                </button>
-                                                <button
-                                                    onClick={() => setAuditTab("prompt")}
-                                                    className={`px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg transition-all ${auditTab === "prompt"
-                                                        ? "bg-slate-800 text-slate-200 border-t border-l border-r border-slate-700"
-                                                        : "text-slate-500 hover:text-slate-300 hover:bg-slate-800/50"
-                                                        }`}
-                                                >
-                                                    <Map className="w-3 h-3 inline mr-2" />
-                                                    Compiled Prompt
-                                                </button>
-                                            </div>
-                                        </div>
-
-                                        {/* Tab Content */}
-                                        <div className="flex-1 overflow-hidden">
-                                            {auditTab === "context" ? (
-                                                /* CONTEXT SOURCES TAB */
-                                                <div className="h-full flex">
-                                                    {/* PDFs Column */}
-                                                    <div className="w-1/2 border-r border-slate-800 p-4 overflow-y-auto">
-                                                        <div className="flex items-center gap-2 mb-4 pb-2 border-b border-slate-800">
-                                                            <Package className="w-4 h-4 text-blue-400" />
-                                                            <h4 className="text-xs font-bold uppercase tracking-wider text-blue-400">Context Injection (PDFs)</h4>
-                                                        </div>
-                                                        <div className="space-y-3">
-                                                            {confirmPreviewData?.contextFiles && Array.isArray(confirmPreviewData.contextFiles) && confirmPreviewData?.contextFiles.length > 0 ? (
-                                                                confirmPreviewData.contextFiles.map((file: any, idx: number) => (
-                                                                    <div key={idx} className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 hover:border-blue-800 transition-colors group">
-                                                                        <div className="flex items-start gap-3">
-                                                                            <div className="w-8 h-8 rounded bg-blue-950 border border-blue-900 flex items-center justify-center shrink-0">
-                                                                                <Package className="w-4 h-4 text-blue-400" />
-                                                                            </div>
-                                                                            <div className="flex-1 min-w-0">
-                                                                                <div className="text-sm font-medium text-slate-200 truncate">{file.name}</div>
-                                                                                <div className="flex items-center gap-2 mt-1">
-                                                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 uppercase">{file.type.split('/')[1] || 'file'}</span>
-                                                                                    <span className="text-[10px] text-slate-600 truncate">{file.source}</span>
-                                                                                </div>
-                                                                            </div>
-                                                                        </div>
-                                                                    </div>
-                                                                ))
-                                                            ) : (
-                                                                <div className="flex flex-col items-center justify-center py-12 text-center">
-                                                                    <Package className="w-8 h-8 text-slate-700 mb-2" />
-                                                                    <span className="text-xs text-slate-600">No files attached to agent</span>
-                                                                </div>
-                                                            )}
-                                                        </div>
+                                                {/* Vectors Column */}
+                                                <div className="w-1/2 p-4 overflow-y-auto bg-slate-900/30">
+                                                    <div className="flex items-center gap-2 mb-4 pb-2 border-b border-slate-800">
+                                                        <Zap className="w-4 h-4 text-amber-400" />
+                                                        <h4 className="text-xs font-bold uppercase tracking-wider text-amber-400">Vector Retrieval (RAG)</h4>
                                                     </div>
-
-                                                    {/* Vectors Column */}
-                                                    <div className="w-1/2 p-4 overflow-y-auto bg-slate-900/30">
-                                                        <div className="flex items-center gap-2 mb-4 pb-2 border-b border-slate-800">
-                                                            <Zap className="w-4 h-4 text-amber-400" />
-                                                            <h4 className="text-xs font-bold uppercase tracking-wider text-amber-400">Vector Retrieval (RAG)</h4>
-                                                        </div>
-                                                        <div className="space-y-3">
-                                                            {confirmPreviewData?.vectorSources && Array.isArray(confirmPreviewData.vectorSources) && confirmPreviewData?.vectorSources.length > 0 ? (
-                                                                <>
-                                                                    <div className="text-xs text-amber-500/80 mb-3 px-2 py-1 bg-amber-950/30 rounded border border-amber-900/30">
-                                                                        {confirmPreviewData.toolTrace || "Dynamic Search Results:"}
-                                                                    </div>
-                                                                    {confirmPreviewData.vectorSources.map((vec: any, idx: number) => (
-                                                                        <div key={idx} className="p-3 rounded-lg bg-slate-900/80 border border-amber-900/30 hover:border-amber-700 transition-colors">
-                                                                            <div className="flex items-start justify-between gap-2 mb-2">
-                                                                                <div className="flex items-center gap-2">
-                                                                                    <Zap className="w-3 h-3 text-amber-500" />
-                                                                                    <span className="text-[10px] font-bold text-slate-500 uppercase">Vector #{idx + 1}</span>
-                                                                                </div>
-                                                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950 text-amber-400 font-bold">
-                                                                                    {Math.round(vec.score * 100)}% Match
-                                                                                </span>
-                                                                            </div>
-                                                                            <p className="text-xs text-slate-400 leading-relaxed line-clamp-4">"{vec.text}"</p>
-                                                                        </div>
-                                                                    ))}
-                                                                </>
-                                                            ) : (
-                                                                <div className="flex flex-col items-center justify-center py-12 text-center border border-dashed border-slate-800 rounded-lg">
-                                                                    {!confirmPreviewData?.isProbed ? (
-                                                                        <button onClick={handleInitiateAudit} className="text-blue-400 text-sm font-bold tracking-wider hover:text-blue-300 flex items-center gap-2">
-                                                                            <Zap className="w-4 h-4" />
-                                                                            Initiate System Probe
-                                                                        </button>
-                                                                    ) : (
-                                                                        <>
-                                                                            <Zap className="w-8 h-8 text-slate-700 mb-2" />
-                                                                            <span className="text-xs text-slate-500 mb-2">{confirmPreviewData?.toolTrace || "No relevant chunks found"}</span>
-                                                                            {confirmPreviewData?.toolTrace?.includes("no search") && (
-                                                                                <span className="text-[10px] text-green-500 bg-green-950/30 px-2 py-1 rounded">Agent Confident (No RAG needed)</span>
-                                                                            )}
-                                                                        </>
-                                                                    )}
+                                                    <div className="space-y-3">
+                                                        {confirmPreviewData?.vectorSources && Array.isArray(confirmPreviewData.vectorSources) && confirmPreviewData?.vectorSources.length > 0 ? (
+                                                            <>
+                                                                <div className="text-xs text-amber-500/80 mb-3 px-2 py-1 bg-amber-950/30 rounded border border-amber-900/30">
+                                                                    {confirmPreviewData.toolTrace || "Dynamic Search Results:"}
                                                                 </div>
-                                                            )}
-                                                        </div>
+                                                                {confirmPreviewData.vectorSources.map((vec: any, idx: number) => (
+                                                                    <div key={idx} className="p-3 rounded-lg bg-slate-900/80 border border-amber-900/30 hover:border-amber-700 transition-colors">
+                                                                        <div className="flex items-start justify-between gap-2 mb-2">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <Zap className="w-3 h-3 text-amber-500" />
+                                                                                <span className="text-[10px] font-bold text-slate-500 uppercase">Vector #{idx + 1}</span>
+                                                                            </div>
+                                                                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950 text-amber-400 font-bold">
+                                                                                {Math.round(vec.score * 100)}% Match
+                                                                            </span>
+                                                                        </div>
+                                                                        <p className="text-xs text-slate-400 leading-relaxed line-clamp-4">"{vec.text}"</p>
+                                                                    </div>
+                                                                ))}
+                                                            </>
+                                                        ) : (
+                                                            <div className="flex flex-col items-center justify-center py-12 text-center border border-dashed border-slate-800 rounded-lg">
+                                                                {!confirmPreviewData?.isProbed ? (
+                                                                    <button onClick={handleInitiateAudit} className="text-blue-400 text-sm font-bold tracking-wider hover:text-blue-300 flex items-center gap-2">
+                                                                        <Zap className="w-4 h-4" />
+                                                                        Initiate System Probe
+                                                                    </button>
+                                                                ) : (
+                                                                    <>
+                                                                        <Zap className="w-8 h-8 text-slate-700 mb-2" />
+                                                                        <span className="text-xs text-slate-500 mb-2">{confirmPreviewData?.toolTrace || "No relevant chunks found"}</span>
+                                                                        {confirmPreviewData?.toolTrace?.includes("no search") && (
+                                                                            <span className="text-[10px] text-green-500 bg-green-950/30 px-2 py-1 rounded">Agent Confident (No RAG needed)</span>
+                                                                        )}
+                                                                    </>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
-                                            ) : (
-                                                /* COMPILED PROMPT TAB */
-                                                <div className="h-full p-5 overflow-y-auto">
-                                                    <div className="flex items-center justify-between mb-5 pb-3 border-b border-slate-800">
-                                                        <h4 className="text-xs font-bold uppercase tracking-wider text-green-400 flex items-center gap-2">
-                                                            <Map className="w-4 h-4" />
-                                                            Pulse Stream (Target Prompt)
-                                                        </h4>
+                                            </div>
+                                        ) : (
+                                            /* COMPILED PROMPT TAB - NOW EDITABLE */
+                                            <div className="h-full p-5 overflow-y-auto">
+                                                <div className="flex items-center justify-between mb-5 pb-3 border-b border-slate-800">
+                                                    <h4 className="text-xs font-bold uppercase tracking-wider text-green-400 flex items-center gap-2">
+                                                        <Map className="w-4 h-4" />
+                                                        Editable Prompt Blocks
+                                                    </h4>
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="text-[10px] text-slate-500">Click any block to edit • Changes apply on launch</span>
                                                         <div className="flex gap-1">
                                                             <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
                                                             <div className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse delay-75" />
                                                             <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse delay-150" />
                                                         </div>
                                                     </div>
+                                                </div>
 
-                                                    <div className="space-y-5">
-                                                        {confirmPreviewData ? (
-                                                            confirmPreviewData.promptSections?.map((section: any, idx: number) => (
-                                                                <div key={idx} className="relative group">
-                                                                    {idx < (confirmPreviewData.promptSections.length - 1) && (
-                                                                        <div className="absolute left-[18px] top-10 bottom-[-20px] w-px bg-gradient-to-b from-slate-700 to-transparent" />
-                                                                    )}
-                                                                    <div className="relative z-10 flex gap-4">
-                                                                        <div className="w-9 h-9 shrink-0 rounded-lg bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 text-xs font-mono text-slate-400 font-bold flex items-center justify-center shadow-lg">
-                                                                            {idx + 1}
+                                                <div className="space-y-5">
+                                                    {confirmPreviewData ? (
+                                                        confirmPreviewData.promptSections?.map((section: any, idx: number) => (
+                                                            <div key={idx} className="relative group">
+                                                                {idx < (confirmPreviewData.promptSections.length - 1) && (
+                                                                    <div className="absolute left-[18px] top-10 bottom-[-20px] w-px bg-gradient-to-b from-slate-700 to-transparent" />
+                                                                )}
+                                                                <div className="relative z-10 flex gap-4">
+                                                                    <div className="w-9 h-9 shrink-0 rounded-lg bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 text-xs font-mono text-slate-400 font-bold flex items-center justify-center shadow-lg">
+                                                                        {idx + 1}
+                                                                    </div>
+                                                                    <div className="flex-1 space-y-2">
+                                                                        <div className="flex justify-between items-center">
+                                                                            <span className="text-xs font-bold uppercase tracking-wider text-slate-300">{section.title}</span>
+                                                                            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-500 font-mono">{section.source}</span>
                                                                         </div>
-                                                                        <div className="flex-1 space-y-2">
-                                                                            <div className="flex justify-between items-center">
-                                                                                <span className="text-xs font-bold uppercase tracking-wider text-slate-300">{section.title}</span>
-                                                                                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-500 font-mono">{section.source}</span>
-                                                                            </div>
-                                                                            <pre className="text-xs font-mono text-slate-400 whitespace-pre-wrap leading-relaxed p-4 bg-slate-900/70 rounded-lg border border-slate-800 overflow-x-auto">
-                                                                                {section.content}
-                                                                            </pre>
-                                                                        </div>
+                                                                        <Textarea
+                                                                            className="text-xs font-mono text-slate-300 whitespace-pre-wrap leading-relaxed p-4 bg-slate-900/70 rounded-lg border border-slate-700 focus:border-green-600 focus:ring-1 focus:ring-green-600 min-h-[120px] resize-y"
+                                                                            value={editableSections[idx] ?? section.content}
+                                                                            onChange={(e) => handleSectionEdit(idx, e.target.value)}
+                                                                        />
                                                                     </div>
                                                                 </div>
-                                                            ))
-                                                        ) : (
-                                                            <div className="flex flex-col items-center justify-center py-20 text-center">
-                                                                <div className="w-16 h-16 rounded-full bg-slate-900 border border-slate-800 flex items-center justify-center mb-4">
-                                                                    <Map className="w-6 h-6 text-slate-600" />
-                                                                </div>
-                                                                <span className="text-slate-500 font-mono text-sm tracking-wider animate-pulse">{'>'} SYSTEM STANDBY</span>
-                                                                <span className="text-[10px] text-slate-700 mt-2">Waiting for audit initiation...</span>
                                                             </div>
-                                                        )}
-                                                    </div>
+                                                        ))
+                                                    ) : (
+                                                        <div className="flex flex-col items-center justify-center py-20 text-center">
+                                                            <div className="w-16 h-16 rounded-full bg-slate-900 border border-slate-800 flex items-center justify-center mb-4">
+                                                                <Map className="w-6 h-6 text-slate-600" />
+                                                            </div>
+                                                            <span className="text-slate-500 font-mono text-sm tracking-wider animate-pulse">{'>'} SYSTEM STANDBY</span>
+                                                            <span className="text-[10px] text-slate-700 mt-2">Waiting for audit initiation...</span>
+                                                        </div>
+                                                    )}
                                                 </div>
-                                            )}
-                                        </div>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             )}
