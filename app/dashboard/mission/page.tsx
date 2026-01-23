@@ -335,6 +335,15 @@ export default function MissionPage() {
             });
             setEditableSections(sections);
         }
+        // Auto-exclude vectorized files by default (they're accessible via RAG instead)
+        if (confirmPreviewData?.contextFiles) {
+            const vectorizedFiles = confirmPreviewData.contextFiles
+                .filter((f: any) => f.isVectorized)
+                .map((f: any) => f.id || f.name);
+            if (vectorizedFiles.length > 0) {
+                setExcludedFileIds(new Set(vectorizedFiles));
+            }
+        }
     }, [confirmPreviewData]);
 
     const handleConfigChange = (key: string, value: string) => {
@@ -876,11 +885,18 @@ export default function MissionPage() {
                                                                                         }`}>
                                                                                         {file.type?.split('/')[1] || 'file'}
                                                                                     </span>
+                                                                                    {file.isVectorized && (
+                                                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/50 text-amber-400 border border-amber-900/50">
+                                                                                            VECTORIZED
+                                                                                        </span>
+                                                                                    )}
                                                                                     <span className="text-[10px] text-slate-600 truncate">{file.source}</span>
                                                                                 </div>
                                                                             </div>
                                                                             {isExcluded && (
-                                                                                <span className="text-[10px] text-red-400 bg-red-950/50 px-2 py-0.5 rounded">EXCLUDED</span>
+                                                                                <span className={`text-[10px] px-2 py-0.5 rounded ${file.isVectorized ? "text-amber-400 bg-amber-950/50" : "text-red-400 bg-red-950/50"}`}>
+                                                                                    {file.isVectorized ? "RAG ONLY" : "EXCLUDED"}
+                                                                                </span>
                                                                             )}
                                                                         </div>
                                                                     </div>

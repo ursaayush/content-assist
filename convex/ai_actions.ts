@@ -715,7 +715,26 @@ export const generateBatchVariations = action({
 
                     const { textPrompt, fileParts } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent, args.excludedFileIds);
 
-                    // Generate
+                    // LOG: Show the exact prompt being sent (with file names)
+                    const fileNamesAttached = fileParts.length > 0
+                        ? fileParts.map((fp: any) => {
+                            const uri = fp.fileData?.fileUri || "unknown";
+                            // Extract filename from URI (last part after /)
+                            const parts = uri.split('/');
+                            return parts[parts.length - 1] || uri;
+                        }).join(", ")
+                        : "(No files attached)";
+
+                    // Log prompt preview (first 500 chars) + file info
+                    const promptPreview = textPrompt.length > 500
+                        ? textPrompt.substring(0, 500) + "... [TRUNCATED]"
+                        : textPrompt;
+
+                    await ctx.runMutation(api.sessions.addSessionLog, {
+                        sessionId: args.sessionId,
+                        message: `[Var ${variationLabel}] 📋 MASTER PROMPT ASSEMBLED:\n---\n${promptPreview}\n---\n📎 FILES: ${fileNamesAttached}`
+                    });
+
                     // Generate with Tool Loop (Max 3 turns)
                     let toolTrace = "";
                     let currentPromptParts: any[] = [...fileParts, { text: textPrompt }];
@@ -980,10 +999,23 @@ export const previewBatchConstruct = action({
 
         const { textPrompt, fileParts, promptSections } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent);
 
-        // 4. Transform Files
-        const filesOnly: { name: string; type: string; source: string }[] = (agent.files || []).map((f: any) => ({ name: f.name, type: f.mime_type, source: `Agent: ${agent.name}` }));
-        const parentFilesOnly: { name: string; type: string; source: string }[] = parentAgent ? (parentAgent.files || []).map((f: any) => ({ name: f.name, type: f.mime_type, source: `Director: ${parentAgent.name}` })) : [];
-        const allContextFiles = [...parentFilesOnly, ...filesOnly];
+        // 4. Transform Files - include vectorization status for UI toggle defaults
+        type ContextFile = { id: string; name: string; type: string; source: string; isVectorized: boolean };
+        const filesOnly: ContextFile[] = (agent.files || []).map((f: any) => ({
+            id: f._id || f.name, // Unique identifier for toggle
+            name: f.name,
+            type: f.mime_type,
+            source: `Agent: ${agent.name}`,
+            isVectorized: f.ingestionStatus === "completed" && (f.chunkCount || 0) > 0 // True if file has been vectorized
+        }));
+        const parentFilesOnly: ContextFile[] = parentAgent ? (parentAgent.files || []).map((f: any) => ({
+            id: f._id || f.name,
+            name: f.name,
+            type: f.mime_type,
+            source: `Director: ${parentAgent.name}`,
+            isVectorized: f.ingestionStatus === "completed" && (f.chunkCount || 0) > 0
+        })) : [];
+        const allContextFiles: ContextFile[] = [...parentFilesOnly, ...filesOnly];
 
         // 5. AGENTIC DRY RUN (Tool Probe)
         // We ask the AI: "Given this prompt and these tools, what would you do first?"
