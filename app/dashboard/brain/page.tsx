@@ -245,11 +245,11 @@ export default function BrainPage() {
     };
 
     return (
-        <div className="h-full flex flex-col space-y-6">
+        <div className="h-full flex flex-col space-y-8">
             <div className="flex items-center justify-between">
                 <div>
-                    <h1 className="text-3xl font-bold tracking-tight">The Brain</h1>
-                    <p className="text-muted-foreground">Manage Knowledge, Agencies, and Core Directives.</p>
+                    <h1 className="text-3xl font-bold tracking-tight bg-gradient-to-r from-foreground to-foreground/80 bg-clip-text">The Brain</h1>
+                    <p className="text-muted-foreground/80 mt-1">Manage Knowledge, Agents, and Core Directives</p>
                 </div>
             </div>
 
@@ -265,19 +265,22 @@ export default function BrainPage() {
                     <div className="flex flex-col gap-6 h-full">
                         {/* Status Bar */}
                         <div className="flex gap-4">
-                            <Card className="bg-primary/10 border-primary/20 flex-1">
-                                <CardContent className="p-4 flex items-center justify-between">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center text-primary">
-                                            <Database className="w-5 h-5" />
+                            <Card variant="glow" className="flex-1">
+                                <CardContent className="p-5 flex items-center justify-between">
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary/30 to-violet-500/20 flex items-center justify-center shadow-lg shadow-primary/20">
+                                            <Database className="w-6 h-6 text-primary" />
                                         </div>
                                         <div>
                                             <div className="text-sm font-bold uppercase text-primary tracking-wider">Vector Database</div>
-                                            <div className="text-xs text-muted-foreground">Status: Active • Ready for RAG</div>
+                                            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
+                                                <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                                Active • Ready for RAG
+                                            </div>
                                         </div>
                                     </div>
-                                    <div className="text-2xl font-mono text-primary font-bold">
-                                        {vectorStats?.totalChunks || 0} <span className="text-xs text-muted-foreground font-sans font-normal">Vectors</span>
+                                    <div className="text-3xl font-mono text-primary font-bold">
+                                        {vectorStats?.totalChunks || 0} <span className="text-sm text-muted-foreground font-sans font-normal">vectors</span>
                                     </div>
                                 </CardContent>
                             </Card>
@@ -293,53 +296,70 @@ export default function BrainPage() {
                             </label>
                         </div>
 
-                        {/* Grid of Files */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {/* Files List */}
+                        <div className="space-y-1">
                             {files.map((file: any) => (
-                                <Card key={file._id} className="group bg-card hover:border-primary/50 transition-all cursor-default">
-                                    <CardContent className="p-5 space-y-4">
-                                        <div className="flex items-start justify-between">
-                                            <div className="flex items-center gap-3">
-                                                <div className="p-2.5 rounded-lg bg-secondary text-primary">
-                                                    <FileText className="w-5 h-5" />
-                                                </div>
-                                                <div>
-                                                    <div className="font-bold text-foreground line-clamp-1">{file.name}</div>
-                                                    <div className="text-xs text-muted-foreground">
-                                                        {(file.size / 1024).toFixed(0)} KB • {file.chunkCount || 0} Vectors
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => deleteFileRef({ id: file._id })}>
-                                                <Trash2 className="w-4 h-4" />
-                                            </Button>
-                                        </div>
+                                <div
+                                    key={file._id}
+                                    className="group flex items-center gap-4 px-4 py-3 rounded-lg hover:bg-secondary/40 transition-all duration-150"
+                                >
+                                    {/* Icon */}
+                                    <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+                                        <FileText className="w-4 h-4" />
+                                    </div>
 
-                                        <div className="flex items-center gap-2 pt-2">
-                                            {file.ingestionStatus === "completed" ? (
-                                                <>
-                                                    <Button size="sm" variant="outline" className="flex-1 text-xs gap-2" onClick={() => setInspectingFile(file)}>
-                                                        <Eye className="w-3.5 h-3.5" /> Inspect
-                                                    </Button>
-                                                    <div className="flex items-center text-xs text-green-500 font-medium px-3 py-2 bg-green-500/10 rounded-md border border-green-500/20">
-                                                        <Check className="w-3 h-3 mr-1" /> Ready
-                                                    </div>
-                                                </>
-                                            ) : (
-                                                <Button
-                                                    size="sm"
-                                                    className="flex-1 bg-secondary text-secondary-foreground hover:bg-secondary/80 gap-2"
-                                                    onClick={() => openVectorizeDialog(file._id)}
-                                                    disabled={isIngesting && selectedFileForIngest === file._id}
-                                                >
-                                                    {isIngesting && selectedFileForIngest === file._id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Database className="w-3.5 h-3.5" />}
-                                                    Vectorize
-                                                </Button>
-                                            )}
-                                        </div>
-                                    </CardContent>
-                                </Card>
+                                    {/* Name */}
+                                    <div className="flex-1 min-w-0">
+                                        <span className="font-medium text-sm text-foreground truncate block">
+                                            {file.name}
+                                        </span>
+                                        <span className="text-[11px] text-muted-foreground">
+                                            {(file.size / 1024).toFixed(0)} KB
+                                        </span>
+                                    </div>
+
+                                    {/* Status */}
+                                    <div className="shrink-0">
+                                        {file.ingestionStatus === "completed" ? (
+                                            <Badge className="text-[10px] px-2.5 bg-emerald-500/10 text-emerald-400 border-emerald-500/20">
+                                                {file.chunkCount || 0} vectors
+                                            </Badge>
+                                        ) : (
+                                            <Badge variant="secondary" className="text-[10px] px-2.5">
+                                                Not vectorized
+                                            </Badge>
+                                        )}
+                                    </div>
+
+                                    {/* Actions */}
+                                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                                        {file.ingestionStatus === "completed" ? (
+                                            <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground hover:text-foreground" onClick={() => setInspectingFile(file)}>
+                                                <Eye className="w-3.5 h-3.5" />
+                                            </Button>
+                                        ) : (
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-[11px] gap-1.5"
+                                                onClick={() => openVectorizeDialog(file._id)}
+                                                disabled={isIngesting && selectedFileForIngest === file._id}
+                                            >
+                                                {isIngesting && selectedFileForIngest === file._id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Database className="w-3 h-3" />}
+                                                Vectorize
+                                            </Button>
+                                        )}
+                                        <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => deleteFileRef({ id: file._id })}>
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </Button>
+                                    </div>
+                                </div>
                             ))}
+                            {files.length === 0 && (
+                                <div className="text-center py-12 text-muted-foreground text-sm">
+                                    No files uploaded yet. Drop a PDF above to get started.
+                                </div>
+                            )}
                         </div>
                     </div>
                 </TabsContent>
@@ -348,9 +368,9 @@ export default function BrainPage() {
                 <TabsContent value="agents" className="flex-1 mt-6">
                     <div className="flex flex-col-reverse lg:flex-row gap-8">
                         {/* Left: Roster Grid */}
-                        <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 auto-rows-min">
+                        <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-5 auto-rows-min">
                             {agents.map((agent: any) => (
-                                <Card key={agent._id} className="relative bg-card/50 hover:border-primary/50 transition-all flex flex-col group">
+                                <Card key={agent._id} variant="glass" hover="glow" className="relative flex flex-col group">
                                     <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1">
                                         <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-primary" onClick={() => handleEditClick(agent)}>
                                             <Settings2 className="w-3.5 h-3.5" />
@@ -388,7 +408,7 @@ export default function BrainPage() {
                         </div>
 
                         {/* Right: Creator Panel */}
-                        <Card className="w-full lg:w-[400px] h-fit bg-card border-primary/20 shadow-lg shadow-primary/5 sticky top-6">
+                        <Card variant="elevated" className="w-full lg:w-[420px] h-fit border-primary/20 sticky top-6">
                             <CardHeader>
                                 <div className="flex items-center justify-between">
                                     <CardTitle className="flex items-center gap-2">

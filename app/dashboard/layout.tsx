@@ -5,7 +5,7 @@ import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { cn } from "@/lib/utils";
-import { Brain, Settings, LayoutGrid, LogOut, Layers, ChevronDown, Plus } from "lucide-react";
+import { Brain, Settings, LayoutGrid, LogOut, Layers, ChevronDown, Plus, Sparkles } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -40,31 +40,39 @@ export default function DashboardLayout({
 
     return (
         <div className="min-h-screen bg-background text-foreground font-sans flex flex-col selection:bg-primary/30">
-            {/* Top Navigation Bar */}
-            <header className="border-b border-border bg-background/80 backdrop-blur-xl sticky top-0 z-50">
-                <div className="container mx-auto px-4 h-16 flex items-center justify-between">
-                    <div className="flex items-center gap-8">
-                        {/* Logo */}
-                        <Link href="/" className="flex items-center gap-2 font-bold text-xl tracking-tight hover:opacity-80 transition-opacity">
-                            <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-[0_0_15px_rgba(124,58,237,0.5)]">
-                                <LayoutGrid className="w-5 h-5 text-primary-foreground" />
+            {/* Premium Top Navigation Bar */}
+            <header className="border-b border-border/50 bg-background/60 backdrop-blur-xl sticky top-0 z-50 shadow-lg shadow-black/5">
+                <div className="container mx-auto px-6 h-16 flex items-center justify-between">
+                    <div className="flex items-center gap-10">
+                        {/* Logo with Glow Effect */}
+                        <Link href="/" className="flex items-center gap-3 font-bold text-xl tracking-tight group">
+                            <div className="w-9 h-9 bg-gradient-to-br from-violet-500 via-purple-500 to-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-purple-500/30 group-hover:shadow-purple-500/50 transition-all duration-300 group-hover:scale-105">
+                                <LayoutGrid className="w-5 h-5 text-white" />
                             </div>
-                            <span>AATM Studio</span>
+                            <span className="bg-gradient-to-r from-foreground via-foreground to-foreground/80 bg-clip-text">
+                                AATM Studio
+                            </span>
+                            <Badge variant="outline" className="text-[9px] font-mono border-primary/30 text-primary/70 -ml-1">
+                                v2
+                            </Badge>
                         </Link>
 
-                        {/* Navigation */}
+                        {/* Navigation with Premium Styling */}
                         <nav className="hidden md:flex items-center gap-1">
                             {/* The Brain */}
                             <Link
                                 href="/dashboard/brain"
                                 className={cn(
-                                    "flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
+                                    "flex items-center gap-2.5 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
                                     pathname.startsWith("/dashboard/brain")
-                                        ? "bg-secondary text-secondary-foreground shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
+                                        ? "bg-primary/10 text-foreground shadow-inner border border-primary/20"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
                                 )}
                             >
-                                <Brain className={cn("w-4 h-4", pathname.startsWith("/dashboard/brain") ? "text-primary" : "text-muted-foreground")} />
+                                <Brain className={cn(
+                                    "w-4 h-4 transition-colors",
+                                    pathname.startsWith("/dashboard/brain") ? "text-primary" : "text-muted-foreground"
+                                )} />
                                 The Brain
                             </Link>
 
@@ -73,47 +81,57 @@ export default function DashboardLayout({
                                 <DropdownMenuTrigger asChild>
                                     <button
                                         className={cn(
-                                            "flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
+                                            "flex items-center gap-2.5 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
                                             isExperiencesActive
-                                                ? "bg-secondary text-secondary-foreground shadow-sm"
-                                                : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
+                                                ? "bg-primary/10 text-foreground shadow-inner border border-primary/20"
+                                                : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
                                         )}
                                     >
-                                        <Layers className={cn("w-4 h-4", isExperiencesActive ? "text-primary" : "text-muted-foreground")} />
+                                        <Layers className={cn(
+                                            "w-4 h-4 transition-colors",
+                                            isExperiencesActive ? "text-primary" : "text-muted-foreground"
+                                        )} />
                                         Experiences
                                         <ChevronDown className="w-3 h-3 opacity-50" />
                                     </button>
                                 </DropdownMenuTrigger>
-                                <DropdownMenuContent align="start" className="w-72">
-                                    <DropdownMenuLabel className="text-xs uppercase text-muted-foreground">Recent Experiences</DropdownMenuLabel>
+                                <DropdownMenuContent align="start" className="w-80 bg-card/95 backdrop-blur-xl border-border/50 shadow-xl">
+                                    <DropdownMenuLabel className="text-xs uppercase text-muted-foreground tracking-wider font-semibold">
+                                        Recent Experiences
+                                    </DropdownMenuLabel>
                                     {sessions?.slice(0, 5).map((session) => (
                                         <DropdownMenuItem
                                             key={session._id}
                                             onClick={() => router.push(`/dashboard/experience?sessionId=${session._id}`)}
-                                            className="cursor-pointer"
+                                            className="cursor-pointer py-3 focus:bg-primary/10 rounded-lg mx-1 my-0.5"
                                         >
                                             <div className="flex items-center justify-between w-full gap-4">
                                                 <span className="truncate font-medium">{session.title || "Untitled"}</span>
-                                                <div className="flex items-center gap-2 shrink-0">
-                                                    <Badge
-                                                        variant={session.status === "COMPLETED" ? "default" : "secondary"}
-                                                        className="text-[9px] px-1.5"
-                                                    >
-                                                        {session.status === "COMPLETED" ? "Ready" : session.status}
-                                                    </Badge>
-                                                </div>
+                                                <Badge
+                                                    variant={session.status === "COMPLETED" ? "default" : "secondary"}
+                                                    className={cn(
+                                                        "text-[9px] px-2 shrink-0",
+                                                        session.status === "COMPLETED" && "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                                                    )}
+                                                >
+                                                    {session.status === "COMPLETED" ? "Ready" : session.status}
+                                                </Badge>
                                             </div>
                                         </DropdownMenuItem>
                                     ))}
                                     {(!sessions || sessions.length === 0) && (
-                                        <div className="px-2 py-4 text-center text-sm text-muted-foreground">
+                                        <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                                            <Sparkles className="w-5 h-5 mx-auto mb-2 text-primary/50" />
                                             No experiences yet
                                         </div>
                                     )}
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem onClick={() => router.push("/")} className="cursor-pointer text-primary">
-                                        <Plus className="w-4 h-4 mr-2" />
-                                        New Experience
+                                    <DropdownMenuSeparator className="bg-border/50" />
+                                    <DropdownMenuItem
+                                        onClick={() => router.push("/")}
+                                        className="cursor-pointer mx-1 my-1 py-2.5 rounded-lg bg-primary/5 hover:bg-primary/10 focus:bg-primary/10"
+                                    >
+                                        <Plus className="w-4 h-4 mr-2 text-primary" />
+                                        <span className="text-primary font-medium">New Experience</span>
                                     </DropdownMenuItem>
                                 </DropdownMenuContent>
                             </DropdownMenu>
@@ -122,32 +140,43 @@ export default function DashboardLayout({
                             <Link
                                 href="/dashboard/settings"
                                 className={cn(
-                                    "flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
+                                    "flex items-center gap-2.5 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
                                     pathname.startsWith("/dashboard/settings")
-                                        ? "bg-secondary text-secondary-foreground shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/50"
+                                        ? "bg-primary/10 text-foreground shadow-inner border border-primary/20"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
                                 )}
                             >
-                                <Settings className={cn("w-4 h-4", pathname.startsWith("/dashboard/settings") ? "text-primary" : "text-muted-foreground")} />
+                                <Settings className={cn(
+                                    "w-4 h-4 transition-colors",
+                                    pathname.startsWith("/dashboard/settings") ? "text-primary" : "text-muted-foreground"
+                                )} />
                                 Settings
                             </Link>
                         </nav>
                     </div>
 
                     {/* User / Actions */}
-                    <div className="flex items-center gap-4">
-                        <div className="text-xs text-muted-foreground font-mono hidden md:block">
-                            v2.0.0 (Alpha)
+                    <div className="flex items-center gap-5">
+                        <div className="hidden md:flex items-center gap-2 text-xs text-muted-foreground/70 font-mono bg-secondary/30 px-3 py-1.5 rounded-full border border-border/50">
+                            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Alpha
                         </div>
-                        <Link href="/" className="text-muted-foreground hover:text-foreground transition-colors">
+                        <Link
+                            href="/"
+                            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-all duration-200"
+                        >
                             <LogOut className="w-5 h-5" />
                         </Link>
                     </div>
                 </div>
             </header>
 
-            {/* Main Content - Wrapped in ErrorBoundary to prevent app crashes */}
-            <main className="flex-1 container mx-auto px-4 py-8 overflow-hidden flex flex-col">
+            {/* Main Content with Subtle Background */}
+            <main className="flex-1 container mx-auto px-6 py-8 overflow-hidden flex flex-col relative">
+                {/* Subtle gradient orb in background */}
+                <div className="absolute -top-40 -right-40 w-96 h-96 bg-primary/5 rounded-full blur-3xl pointer-events-none" />
+                <div className="absolute -bottom-20 -left-20 w-72 h-72 bg-violet-500/5 rounded-full blur-3xl pointer-events-none" />
+
                 <ErrorBoundary>
                     {children}
                 </ErrorBoundary>

@@ -11,7 +11,18 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Loader2, Plus, ChevronRight, Layers, FileText, ArrowRight, Trash2, Terminal, ChevronDown, ChevronUp, Zap, Map, Package, Eye, Brain, BookOpen, FileCode } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+    Loader2, Plus, ChevronRight, Layers, FileText, ArrowRight, Trash2, Terminal,
+    ChevronDown, ChevronUp, Zap, Map, Package, Eye, Brain, BookOpen, FileCode,
+    MoreHorizontal, Pencil, X, Check, Search, ArrowUpDown
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { getCurrentUserId } from "@/lib/user";
@@ -46,6 +57,14 @@ export default function ExperiencePage() {
     const [selectedVariation, setSelectedVariation] = useState("A");
     const [showLogs, setShowLogs] = useState(false);
 
+    // Inline editing state
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingTitle, setEditingTitle] = useState("");
+
+    // Search and sort state
+    const [searchQuery, setSearchQuery] = useState("");
+    const [sortBy, setSortBy] = useState<"recent" | "name" | "versions">("recent");
+
     // Audit data (passed from Audit to Confirm step)
     const [auditData, setAuditData] = useState<any>(null);
     const [finalPromptData, setFinalPromptData] = useState<{ prompt: string; files: string[] } | null>(null);
@@ -68,6 +87,8 @@ export default function ExperiencePage() {
 
     // Mutations and Actions
     const createSession = useMutation(api.sessions.createSession);
+    const deleteSession = useMutation(api.sessions.deleteSession);
+    const renameSession = useMutation(api.sessions.renameSession);
     const deleteRun = useMutation(api.generationRuns.deleteRun);
     const resetSession = useMutation(api.sessions.resetSession);
     const createPendingRun = useMutation(api.generationRuns.createPendingRun);
@@ -90,6 +111,30 @@ export default function ExperiencePage() {
             }
         }
     }, [generationRuns, selectedVersionId]);
+
+    // Filtered and sorted sessions
+    const filteredSessions = useMemo(() => {
+        if (!sessions) return [];
+
+        let filtered = sessions.filter((s: any) => {
+            const title = (s.title || "Untitled").toLowerCase();
+            return title.includes(searchQuery.toLowerCase());
+        });
+
+        // Sort
+        filtered.sort((a: any, b: any) => {
+            if (sortBy === "recent") {
+                return (b.lastActivity || b.created_at) - (a.lastActivity || a.created_at);
+            } else if (sortBy === "name") {
+                return (a.title || "Untitled").localeCompare(b.title || "Untitled");
+            } else if (sortBy === "versions") {
+                return (b.versionCount || 0) - (a.versionCount || 0);
+            }
+            return 0;
+        });
+
+        return filtered;
+    }, [sessions, searchQuery, sortBy]);
 
     // Determine session state
     const hasVersions = generationRuns && generationRuns.length > 0;
@@ -251,62 +296,169 @@ export default function ExperiencePage() {
     if (!sessionId) {
         return (
             <div className="h-full flex flex-col">
-                <div className="shrink-0 border-b border-border px-6 py-6">
-                    <div className="flex items-center justify-between">
+                <div className="shrink-0 border-b border-border/50 px-8 py-8 bg-gradient-to-r from-primary/10 via-violet-500/5 to-transparent relative overflow-hidden">
+                    {/* Background decoration */}
+                    <div className="absolute top-0 right-0 w-64 h-64 bg-primary/5 rounded-full blur-3xl pointer-events-none" />
+                    <div className="flex items-center justify-between relative z-10">
                         <div>
-                            <h1 className="text-3xl font-bold tracking-tight">Experiences</h1>
-                            <p className="text-muted-foreground mt-1">Create and manage AI-generated experiences</p>
+                            <h1 className="text-3xl font-bold tracking-tight bg-gradient-to-r from-foreground to-foreground/80 bg-clip-text">Experiences</h1>
+                            <p className="text-muted-foreground/80 mt-2">Create and manage AI-generated transformational experiences</p>
                         </div>
-                        <Button onClick={handleCreateExperience} size="lg">
-                            <Plus className="w-4 h-4 mr-2" />
+                        <Button onClick={handleCreateExperience} variant="gradient" size="lg" className="gap-2">
+                            <Plus className="w-4 h-4" />
                             New Experience
                         </Button>
                     </div>
                 </div>
 
-                <div className="flex-1 p-6 overflow-auto">
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {sessions?.map((s) => (
-                            <Card
-                                key={s._id}
-                                className="cursor-pointer hover:border-primary/50 transition-all group"
-                                onClick={() => router.push(`/dashboard/experience?sessionId=${s._id}`)}
-                            >
-                                <CardHeader className="pb-2">
-                                    <CardTitle className="text-base group-hover:text-primary transition-colors">
-                                        {s.title || "Untitled Experience"}
-                                    </CardTitle>
-                                    <CardDescription className="flex items-center gap-2">
-                                        <Badge variant={s.status === "COMPLETED" ? "default" : "secondary"} className="text-[9px]">
-                                            {s.status === "COMPLETED" ? "Ready" : s.status}
-                                        </Badge>
-                                        <span>•</span>
-                                        <span>{formatTime(s.created_at)}</span>
-                                    </CardDescription>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-xs text-muted-foreground">
-                                            {s.globalContext?.arena || "No context set"}
-                                        </span>
-                                        <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        ))}
-
-                        {(!sessions || sessions.length === 0) && (
-                            <div className="col-span-full text-center py-16 border border-dashed rounded-xl">
-                                <Layers className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-                                <h3 className="text-lg font-medium">No experiences yet</h3>
-                                <p className="text-muted-foreground mt-1">Create your first experience to get started</p>
-                                <Button onClick={handleCreateExperience} className="mt-4">
-                                    <Plus className="w-4 h-4 mr-2" />
-                                    Create Experience
-                                </Button>
+                <div className="flex-1 p-8 overflow-auto">
+                    {sessions && sessions.length > 0 ? (
+                        <div className="max-w-4xl">
+                            {/* Search and Sort Controls */}
+                            <div className="flex items-center gap-3 mb-6">
+                                <div className="relative flex-1 max-w-sm">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                                    <Input
+                                        placeholder="Search experiences..."
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        className="pl-9 h-9"
+                                    />
+                                </div>
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button variant="outline" size="sm" className="gap-2 h-9">
+                                            <ArrowUpDown className="w-3.5 h-3.5" />
+                                            {sortBy === "recent" ? "Recent" : sortBy === "name" ? "Name" : "Versions"}
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                        <DropdownMenuItem onClick={() => setSortBy("recent")}>
+                                            Most Recent
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => setSortBy("name")}>
+                                            Name (A-Z)
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => setSortBy("versions")}>
+                                            Most Versions
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                                <span className="text-sm text-muted-foreground">
+                                    {filteredSessions.length} of {sessions.length}
+                                </span>
                             </div>
-                        )}
-                    </div>
+
+                            {/* List Header */}
+                            <div className="flex items-center gap-4 px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground border-b border-border/50 mb-2">
+                                <span className="flex-1">Name</span>
+                                <span className="w-24 text-center">Status</span>
+                                <span className="w-32 text-right">Last Activity</span>
+                                <span className="w-20"></span>
+                            </div>
+
+                            {/* List Items */}
+                            <div className="space-y-1">
+                                {filteredSessions.map((s: any) => (
+                                    <div
+                                        key={s._id}
+                                        className="group flex items-center gap-4 px-4 py-3.5 rounded-lg hover:bg-secondary/40 cursor-pointer transition-all duration-150"
+                                        onClick={() => {
+                                            if (editingId !== s._id) {
+                                                router.push(`/dashboard/experience?sessionId=${s._id}`);
+                                            }
+                                        }}
+                                    >
+                                        {/* Title */}
+                                        <div className="flex-1 min-w-0">
+                                            {editingId === s._id ? (
+                                                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                                    <Input
+                                                        autoFocus
+                                                        value={editingTitle}
+                                                        onChange={(e) => setEditingTitle(e.target.value)}
+                                                        className="h-8 text-sm font-medium max-w-xs"
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === "Enter") {
+                                                                renameSession({ sessionId: s._id, title: editingTitle });
+                                                                setEditingId(null);
+                                                                toast.success("Renamed");
+                                                            } else if (e.key === "Escape") {
+                                                                setEditingId(null);
+                                                            }
+                                                        }}
+                                                    />
+                                                    <Button size="icon" variant="ghost" className="h-7 w-7 text-emerald-500" onClick={(e) => { e.stopPropagation(); renameSession({ sessionId: s._id, title: editingTitle }); setEditingId(null); toast.success("Renamed"); }}>
+                                                        <Check className="w-4 h-4" />
+                                                    </Button>
+                                                    <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground" onClick={(e) => { e.stopPropagation(); setEditingId(null); }}>
+                                                        <X className="w-4 h-4" />
+                                                    </Button>
+                                                </div>
+                                            ) : (
+                                                <span className="font-medium text-foreground group-hover:text-primary transition-colors truncate block">
+                                                    {s.title || "Untitled Experience"}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        {/* Status */}
+                                        <div className="w-24 text-center">
+                                            <Badge
+                                                variant={s.versionCount > 0 ? "default" : "secondary"}
+                                                className={cn(
+                                                    "text-[10px] px-2.5",
+                                                    s.versionCount > 0 && "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                                                )}
+                                            >
+                                                {s.versionCount > 0 ? `${s.versionCount} ver.` : "Draft"}
+                                            </Badge>
+                                        </div>
+
+                                        {/* Time */}
+                                        <div className="w-32 text-right text-sm text-muted-foreground">
+                                            {formatTime(s.lastActivity || s.created_at)}
+                                        </div>
+
+                                        {/* Actions */}
+                                        <div className="w-20 flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
+                                            <Button
+                                                size="icon"
+                                                variant="ghost"
+                                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                                onClick={() => { setEditingTitle(s.title || ""); setEditingId(s._id); }}
+                                            >
+                                                <Pencil className="w-3.5 h-3.5" />
+                                            </Button>
+                                            <Button
+                                                size="icon"
+                                                variant="ghost"
+                                                className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                                                onClick={() => { if (confirm(`Delete "${s.title || "Untitled"}"?`)) { deleteSession({ sessionId: s._id }); toast.success("Deleted"); } }}
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </Button>
+                                            <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary" />
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="max-w-md mx-auto text-center py-20">
+                            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary/20 to-violet-500/10 flex items-center justify-center mx-auto mb-6">
+                                <Layers className="w-8 h-8 text-primary" />
+                            </div>
+                            <h3 className="text-xl font-semibold">No experiences yet</h3>
+                            <p className="text-muted-foreground mt-2 text-sm">
+                                Create your first experience to get started
+                            </p>
+                            <Button onClick={handleCreateExperience} variant="gradient" className="mt-6 gap-2">
+                                <Plus className="w-4 h-4" />
+                                New Experience
+                            </Button>
+                        </div>
+                    )}
                 </div>
             </div>
         );
@@ -327,21 +479,27 @@ export default function ExperiencePage() {
     return (
         <div className="h-full flex flex-col">
             {/* Header with Session Title */}
-            <div className="shrink-0 border-b border-border bg-background/50 backdrop-blur-sm px-6 py-4">
+            <div className="shrink-0 border-b border-border/50 bg-background/70 backdrop-blur-xl px-8 py-5">
                 <div className="flex items-center justify-between">
                     <div>
-                        <h1 className="text-xl font-bold tracking-tight">{session.title || "Untitled Experience"}</h1>
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
-                            <Badge variant={session.status === "COMPLETED" ? "default" : "secondary"} className="text-[10px]">
+                        <h1 className="text-2xl font-bold tracking-tight">{session.title || "Untitled Experience"}</h1>
+                        <div className="flex items-center gap-3 text-sm text-muted-foreground mt-2">
+                            <Badge
+                                variant={session.status === "COMPLETED" ? "default" : "secondary"}
+                                className={cn(
+                                    "text-[10px] px-2.5",
+                                    session.status === "COMPLETED" && "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                                )}
+                            >
                                 {session.status}
                             </Badge>
-                            <span>•</span>
-                            <span>{generationRuns?.length || 0} version{(generationRuns?.length || 0) !== 1 ? "s" : ""}</span>
+                            <span className="text-border">•</span>
+                            <span className="font-medium">{generationRuns?.length || 0} version{(generationRuns?.length || 0) !== 1 ? "s" : ""}</span>
                         </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                        <Button variant="outline" size="sm" onClick={() => router.push(`/dashboard/export?sessionId=${sessionId}`)}>
-                            <FileText className="w-4 h-4 mr-2" />
+                    <div className="flex items-center gap-3">
+                        <Button variant="outline" size="sm" onClick={() => router.push(`/dashboard/export?sessionId=${sessionId}`)} className="gap-2">
+                            <FileText className="w-4 h-4" />
                             Export
                         </Button>
                     </div>
@@ -349,8 +507,8 @@ export default function ExperiencePage() {
             </div>
 
             {/* Version Ribbon */}
-            <div className="shrink-0 border-b border-border bg-muted/30 px-6 py-3">
-                <div className="flex items-center gap-2 overflow-x-auto">
+            <div className="shrink-0 border-b border-border/50 bg-gradient-to-r from-secondary/40 via-secondary/20 to-transparent px-8 py-4">
+                <div className="flex items-center gap-3 overflow-x-auto">
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground shrink-0">Versions:</span>
 
                     {!hasVersions ? (
@@ -414,7 +572,7 @@ export default function ExperiencePage() {
             </div>
 
             {/* Workflow Stepper */}
-            <div className="shrink-0 border-b border-border px-6 py-4 bg-background">
+            <div className="shrink-0 border-b border-border/50 px-8 py-5 bg-background/50 backdrop-blur-sm">
                 <div className="flex items-center justify-center gap-0 overflow-x-auto">
                     {WORKFLOW_STEPS.map((step, idx) => {
                         const isActive = currentStep === step.id;
@@ -452,14 +610,14 @@ export default function ExperiencePage() {
                                     )}
                                 >
                                     <div className={cn(
-                                        "w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold",
-                                        isActive && "bg-primary text-primary-foreground",
-                                        isComplete && !isActive && "bg-foreground text-background",
+                                        "w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300",
+                                        isActive && "bg-gradient-to-br from-primary to-violet-600 text-white shadow-md shadow-primary/30",
+                                        isComplete && !isActive && "bg-emerald-500 text-white",
                                         !isActive && !isComplete && "bg-muted text-muted-foreground"
                                     )}>
                                         {isComplete && !isActive ? "✓" : idx + 1}
                                     </div>
-                                    <span className="text-xs font-medium">{step.label}</span>
+                                    <span className="text-sm font-medium">{step.label}</span>
                                 </button>
 
                                 {idx < WORKFLOW_STEPS.length - 1 && (

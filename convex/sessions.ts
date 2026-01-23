@@ -86,7 +86,8 @@ export const updateSessionContext = mutation({
                     theme: args.context.physics.theme || "General",
                     breathType: args.context.physics.breathType || "Deep"
                 }
-            }
+            },
+            lastActivity: Date.now(), // Update last activity on edit
         };
 
         if (args.directorId) {
@@ -155,11 +156,36 @@ export const getSession = query({
 export const listSessions = query({
     args: { userId: v.string() },
     handler: async (ctx, args) => {
-        return await ctx.db
+        const sessions = await ctx.db
             .query("sessions")
             .withIndex("by_user_created", (q) => q.eq("userId", args.userId))
             .order("desc")
-            .take(20);
+            .take(50);
+
+        // Enrich with version counts and last activity
+        const enrichedSessions = await Promise.all(sessions.map(async (session) => {
+            const runs = await ctx.db
+                .query("generationRuns")
+                .withIndex("by_session", (q) => q.eq("sessionId", session._id))
+                .collect();
+
+            // Find the most recent completed run for last activity time
+            const completedRuns = runs.filter(r => r.status === "COMPLETED");
+            const lastActivity = completedRuns.length > 0
+                ? Math.max(...completedRuns.map(r => r.createdAt))
+                : session.created_at;
+
+            return {
+                ...session,
+                versionCount: completedRuns.length,
+                lastActivity,
+            };
+        }));
+
+        // Sort by last activity (most recent first)
+        enrichedSessions.sort((a, b) => b.lastActivity - a.lastActivity);
+
+        return enrichedSessions;
     }
 });
 
@@ -172,6 +198,19 @@ export const updateGlobalAgent = mutation({
         await ctx.db.patch(args.sessionId, {
             orchestratorAgentId: args.agentId,
             globalAgentId: args.agentId
+        });
+    },
+});
+
+// Rename a session
+export const renameSession = mutation({
+    args: {
+        sessionId: v.id("sessions"),
+        title: v.string(),
+    },
+    handler: async (ctx, args) => {
+        await ctx.db.patch(args.sessionId, {
+            title: args.title,
         });
     },
 });
@@ -385,5 +424,41 @@ export const abortSession = mutation({
         for (const block of blocks) {
             await ctx.db.delete(block._id);
         }
+    }
+});
+
+// Delete an entire session with all its related data
+export const deleteSession = mutation({
+    args: { sessionId: v.id("sessions") },
+    handler: async (ctx, args) => {
+        // 1. Delete all session logs
+        const logs = await ctx.db
+            .query("session_logs")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .collect();
+        for (const log of logs) {
+            await ctx.db.delete(log._id);
+        }
+
+        // 2. Delete all script blocks
+        const blocks = await ctx.db
+            .query("scriptBlocks")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .collect();
+        for (const block of blocks) {
+            await ctx.db.delete(block._id);
+        }
+
+        // 3. Delete all generation runs
+        const runs = await ctx.db
+            .query("generationRuns")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .collect();
+        for (const run of runs) {
+            await ctx.db.delete(run._id);
+        }
+
+        // 4. Finally delete the session itself
+        await ctx.db.delete(args.sessionId);
     }
 });

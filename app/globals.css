@@ -27,69 +27,90 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
+
+  /* Premium Font Families */
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Playfair Display', Georgia, serif;
+  --font-mono: 'JetBrains Mono', monospace;
 }
 
 @layer base {
   :root {
-    /* DEFAULT DARK MODE PREFERENCE (Forcing Dark Mode aesthetic by default as per request) */
-    --background: 270 50% 8%; /* #0f0b1e - Deepest Cosmic Purple */
+    /* Premium Dark Mode Palette */
+    --background: 260 45% 6%;
+    /* Deep cosmic black-purple */
     --foreground: 0 0% 98%;
 
-    --card: 270 40% 12%; /* #1a1429 - Slightly lighter card */
+    --card: 260 35% 10%;
+    /* Rich card background */
     --card-foreground: 0 0% 98%;
 
-    --popover: 270 40% 12%;
+    --popover: 260 40% 8%;
     --popover-foreground: 0 0% 98%;
 
-    --primary: 263 80% 60%; /* #8b5cf6 - Vivid Purple Accent */
+    --primary: 265 85% 63%;
+    /* Vivid purple */
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 270 30% 20%; /* #2e2640 - Muted Purple for buttons */
+    --secondary: 260 25% 18%;
+    /* Subtle purple-gray */
     --secondary-foreground: 0 0% 98%;
 
-    --muted: 270 30% 20%;
-    --muted-foreground: 270 10% 70%;
+    --muted: 260 20% 15%;
+    --muted-foreground: 260 10% 60%;
 
-    --accent: 263 70% 50%;
+    --accent: 265 75% 55%;
     --accent-foreground: 0 0% 98%;
 
-    --destructive: 0 62.8% 30.6%;
+    --destructive: 0 65% 45%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 270 30% 20%; /* Subtle purple borders */
-    --input: 270 30% 20%;
-    --ring: 263 80% 60%;
+    --border: 260 25% 18%;
+    --input: 260 25% 15%;
+    --ring: 265 85% 63%;
 
-    --radius: 1rem; /* More rounded as per image */
+    --radius: 1rem;
 
-    /* Chart / Visualization Colors */
-    --chart-1: 263 80% 60%;
-    --chart-2: 280 70% 50%;
-    --chart-3: 250 70% 60%;
-    --chart-4: 300 60% 50%;
-    --chart-5: 290 60% 70%;
+    /* Premium Gradient Variables */
+    --gradient-primary: linear-gradient(135deg, hsl(265 85% 63%) 0%, hsl(280 75% 55%) 50%, hsl(250 80% 60%) 100%);
+    --gradient-glow: linear-gradient(135deg, hsl(265 90% 70% / 0.3) 0%, hsl(280 80% 60% / 0.2) 100%);
+    --gradient-card: linear-gradient(145deg, hsl(260 35% 12%) 0%, hsl(260 35% 8%) 100%);
+    --gradient-shine: linear-gradient(90deg, transparent 0%, hsl(0 0% 100% / 0.1) 50%, transparent 100%);
+    --gradient-success: linear-gradient(135deg, hsl(160 75% 40%) 0%, hsl(170 70% 35%) 100%);
+    --gradient-warning: linear-gradient(135deg, hsl(40 90% 50%) 0%, hsl(35 85% 45%) 100%);
+
+    /* Glow Colors */
+    --glow-primary: 0 0 30px hsl(265 85% 63% / 0.4);
+    --glow-accent: 0 0 20px hsl(280 75% 55% / 0.3);
+    --glow-success: 0 0 20px hsl(160 75% 40% / 0.4);
+
+    /* Chart Colors */
+    --chart-1: 265 85% 63%;
+    --chart-2: 280 70% 55%;
+    --chart-3: 250 75% 60%;
+    --chart-4: 300 60% 55%;
+    --chart-5: 290 65% 65%;
   }
 
-  /* Keeping .dark identical to root for consistency if class is applied */
   .dark {
-    --background: 270 50% 8%;
+    --background: 260 45% 6%;
     --foreground: 0 0% 98%;
-    --card: 270 40% 12%;
+    --card: 260 35% 10%;
     --card-foreground: 0 0% 98%;
-    --popover: 270 40% 12%;
+    --popover: 260 40% 8%;
     --popover-foreground: 0 0% 98%;
-    --primary: 263 80% 60%;
+    --primary: 265 85% 63%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 270 30% 20%;
+    --secondary: 260 25% 18%;
     --secondary-foreground: 0 0% 98%;
-    --muted: 270 30% 20%;
-    --muted-foreground: 270 10% 70%;
-    --accent: 263 70% 50%;
+    --muted: 260 20% 15%;
+    --muted-foreground: 260 10% 60%;
+    --accent: 265 75% 55%;
     --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --border: 270 30% 20%;
-    --input: 270 30% 20%;
-    --ring: 263 80% 60%;
+    --destructive: 0 65% 45%;
+    --border: 260 25% 18%;
+    --input: 260 25% 15%;
+    --ring: 265 85% 63%;
   }
 }
 
@@ -97,7 +118,300 @@
   * {
     @apply border-border outline-ring/50;
   }
+
   body {
     @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Premium Utility Classes */
+@layer utilities {
+
+  /* Glassmorphism */
+  .glass {
+    background: hsl(260 35% 10% / 0.7);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid hsl(260 25% 25% / 0.5);
+  }
+
+  .glass-card {
+    background: linear-gradient(145deg, hsl(260 35% 12% / 0.8) 0%, hsl(260 35% 8% / 0.6) 100%);
+    backdrop-filter: blur(16px) saturate(150%);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    border: 1px solid hsl(260 25% 25% / 0.4);
+  }
+
+  .glass-subtle {
+    background: hsl(260 35% 10% / 0.4);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  /* Gradient Borders */
+  .gradient-border {
+    position: relative;
+    background: var(--gradient-card);
+  }
+
+  .gradient-border::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: var(--gradient-primary);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* Glow Effects */
+  .glow-primary {
+    box-shadow: var(--glow-primary);
+  }
+
+  .glow-accent {
+    box-shadow: var(--glow-accent);
+  }
+
+  .glow-success {
+    box-shadow: var(--glow-success);
+  }
+
+  .hover-glow:hover {
+    box-shadow: var(--glow-primary);
+  }
+
+  /* Card Lift Effect */
+  .hover-lift {
+    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .hover-lift:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 20px 40px -15px hsl(260 50% 5% / 0.5), var(--glow-primary);
+  }
+
+  /* Shimmer Effect for CTAs */
+  .shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .shimmer::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--gradient-shine);
+    transform: translateX(-100%);
+    animation: shimmer 3s infinite;
+  }
+
+  /* Premium Shadows */
+  .shadow-premium {
+    box-shadow:
+      0 4px 6px -1px hsl(260 50% 5% / 0.3),
+      0 10px 25px -5px hsl(260 50% 5% / 0.4),
+      0 0 0 1px hsl(260 25% 20% / 0.5);
+  }
+
+  .shadow-elevated {
+    box-shadow:
+      0 8px 30px hsl(260 50% 5% / 0.4),
+      0 0 1px hsl(0 0% 100% / 0.1) inset;
+  }
+
+  /* Text Gradients */
+  .text-gradient {
+    background: var(--gradient-primary);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  /* Smooth Scrollbar */
+  .scrollbar-premium::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-premium::-webkit-scrollbar-track {
+    background: hsl(260 25% 12%);
+    border-radius: 3px;
+  }
+
+  .scrollbar-premium::-webkit-scrollbar-thumb {
+    background: hsl(260 25% 25%);
+    border-radius: 3px;
+  }
+
+  .scrollbar-premium::-webkit-scrollbar-thumb:hover {
+    background: hsl(265 85% 63%);
+  }
+
+  /* Focus Ring Enhancement */
+  .focus-ring-premium:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(260 45% 6%), 0 0 0 4px hsl(265 85% 63% / 0.5);
+  }
+
+  /* Animated Border */
+  .animated-border {
+    position: relative;
+  }
+
+  .animated-border::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    background: linear-gradient(90deg, hsl(265 85% 63%), hsl(280 75% 55%), hsl(250 80% 60%), hsl(265 85% 63%));
+    background-size: 300% 100%;
+    animation: border-flow 4s linear infinite;
+  }
+}
+
+/* Keyframe Animations */
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes border-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+
+  100% {
+    background-position: 300% 50%;
+  }
+}
+
+@keyframes pulse-glow {
+
+  0%,
+  100% {
+    box-shadow: 0 0 20px hsl(265 85% 63% / 0.3);
+  }
+
+  50% {
+    box-shadow: 0 0 40px hsl(265 85% 63% / 0.5);
+  }
+}
+
+@keyframes float {
+
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Animation Utilities */
+@layer utilities {
+  .animate-pulse-glow {
+    animation: pulse-glow 2s ease-in-out infinite;
+  }
+
+  .animate-float {
+    animation: float 3s ease-in-out infinite;
+  }
+
+  .animate-fade-in-up {
+    animation: fade-in-up 0.4s ease-out forwards;
+  }
+
+  .animate-slide-in-right {
+    animation: slide-in-right 0.3s ease-out forwards;
+  }
+
+  .animate-scale-in {
+    animation: scale-in 0.2s ease-out forwards;
+  }
+
+  .transition-premium {
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+/* Noise Texture Overlay (optional, can be applied to backgrounds) */
+.noise-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.03;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
 }

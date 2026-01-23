@@ -1,13 +1,42 @@
 import * as React from "react"
+import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
-function Card({ className, ...props }: React.ComponentProps<"div">) {
+const cardVariants = cva(
+  "rounded-xl border text-card-foreground transition-all duration-300",
+  {
+    variants: {
+      variant: {
+        default: "bg-card shadow-sm",
+        glass: "bg-card/70 backdrop-blur-xl border-border/50 shadow-lg",
+        elevated: "bg-card shadow-xl shadow-black/20 hover:shadow-2xl",
+        gradient: "bg-gradient-to-br from-card via-card to-card/80 border-border/40",
+        glow: "bg-card shadow-lg shadow-primary/10 border-primary/20 hover:shadow-primary/20 hover:border-primary/40",
+      },
+      hover: {
+        none: "",
+        lift: "cursor-pointer hover:-translate-y-1 hover:shadow-xl hover:shadow-black/20",
+        glow: "cursor-pointer hover:shadow-lg hover:shadow-primary/20 hover:border-primary/40",
+        scale: "cursor-pointer hover:scale-[1.02]",
+      }
+    },
+    defaultVariants: {
+      variant: "default",
+      hover: "none",
+    },
+  }
+)
+
+interface CardProps extends React.ComponentProps<"div">, VariantProps<typeof cardVariants> { }
+
+function Card({ className, variant, hover, ...props }: CardProps) {
   return (
     <div
       data-slot="card"
       className={cn(
-        "bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm",
+        cardVariants({ variant, hover }),
+        "flex flex-col gap-6 py-6",
         className
       )}
       {...props}
@@ -32,7 +61,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-title"
-      className={cn("leading-none font-semibold", className)}
+      className={cn("leading-none font-semibold tracking-tight", className)}
       {...props}
     />
   )
@@ -42,7 +71,7 @@ function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-description"
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn("text-muted-foreground text-sm leading-relaxed", className)}
       {...props}
     />
   )
@@ -89,4 +118,5 @@ export {
   CardAction,
   CardDescription,
   CardContent,
+  cardVariants,
 }
