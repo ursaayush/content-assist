@@ -18,8 +18,8 @@ import { constructAgentPrompt as buildPrompt, parseAIResponse, getSearchToolDefi
 // Helper to construct prompt
 // Helper to construct prompt
 // Helper to construct prompt
-const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, systemConfig: any, phase?: string, parentAgent?: any, excludedFileIds?: string[]): { textPrompt: string; fileParts: any[]; promptSections: any[] } => {
-    const sections = [];
+const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, systemConfig: any, phase?: string, parentAgent?: any, excludedFileIds?: string[], editedSections?: { [key: number]: string }): { textPrompt: string; fileParts: any[]; promptSections: any[] } => {
+    const sections: any[] = [];
 
     const GLOBAL_CONTEXT = systemConfig.global_mission || "Global Mission Missing";
     sections.push({ title: "Global Mission", content: GLOBAL_CONTEXT, source: "System Config" });
@@ -66,21 +66,37 @@ const constructAgentPrompt = (agent: any, userContext: any, taskPrompt: string, 
 
     sections.push({ title: "Output Formatting", content: outputFormat, source: "System Config" });
 
+    // Apply editedSections if provided (user edits from Audit tab)
+    if (editedSections) {
+        Object.entries(editedSections).forEach(([indexStr, editedContent]) => {
+            const idx = parseInt(indexStr, 10);
+            if (sections[idx] && editedContent !== undefined) {
+                sections[idx].content = editedContent;
+            }
+        });
+    }
+
     const textPrompt = sections.map(s => s.content).join("\n\n");
 
     // Merge files from both parent (global director) and child (block) agents
     // Parent agent files are typically "methodology PDFs" that should be available to all blocks
-    // Filter out excluded files based on ID or name
+    // Filter out excluded files based on ID (as string) or name
     const excludedSet = new Set(excludedFileIds || []);
 
-    const childFiles = agent.files?.filter((f: any) => !excludedSet.has(f._id) && !excludedSet.has(f.name)).map((f: any) => ({
+    // Helper to check if a file is excluded - compare both string _id and name
+    const isExcluded = (f: any) => {
+        const idStr = f._id ? String(f._id) : "";
+        return excludedSet.has(idStr) || excludedSet.has(f.name);
+    };
+
+    const childFiles = agent.files?.filter((f: any) => !isExcluded(f)).map((f: any) => ({
         fileData: {
             mimeType: f.mime_type,
             fileUri: f.gemini_uri
         }
     })) || [];
 
-    const parentFiles = parentAgent?.files?.filter((f: any) => !excludedSet.has(f._id) && !excludedSet.has(f.name)).map((f: any) => ({
+    const parentFiles = parentAgent?.files?.filter((f: any) => !isExcluded(f)).map((f: any) => ({
         fileData: {
             mimeType: f.mime_type,
             fileUri: f.gemini_uri
@@ -694,7 +710,7 @@ export const generateBatchVariations = action({
                 .replace(/{{MASTER_STRATEGY}}/g, manifesto || sessionData.masterGoal)
                 .replace(/{{BLUEPRINT_SUMMARY}}/g, blueprintSummary);
 
-            const { textPrompt } = constructAgentPrompt(firstAgent, globalContext, taskPrompt, systemConfig, "Variation A", null, args.excludedFileIds);
+            const { textPrompt } = constructAgentPrompt(firstAgent, globalContext, taskPrompt, systemConfig, "Variation A", null, args.excludedFileIds, args.editedSections);
             frozenPrompt = textPrompt;
         }
 
@@ -765,7 +781,7 @@ export const generateBatchVariations = action({
                         parentAgent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: orchestratorAgentId });
                     }
 
-                    const { textPrompt, fileParts } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent, args.excludedFileIds);
+                    const { textPrompt, fileParts } = constructAgentPrompt(agent, globalContext, taskPrompt, systemConfig, `Variation ${variationLabel}`, parentAgent, args.excludedFileIds, args.editedSections);
 
                     // LOG: Show the FULL prompt being sent (with file names)
                     const fileNamesAttached = fileParts.length > 0
@@ -777,25 +793,51 @@ export const generateBatchVariations = action({
                         }).join(", ")
                         : "(No files attached)";
 
+                    // Debug log for excluded files
+                    const excludedCount = args.excludedFileIds?.length || 0;
+                    const totalAgentFiles = (agent.files?.length || 0) + (parentAgent?.files?.length || 0);
+
                     // Log FULL prompt without truncation
                     await ctx.runMutation(api.sessions.addSessionLog, {
                         sessionId: args.sessionId,
-                        message: `[Var ${variationLabel}] 📋 MASTER PROMPT (${textPrompt.length} chars):\n${"=".repeat(60)}\n${textPrompt}\n${"=".repeat(60)}\n📎 FILES ATTACHED: ${fileNamesAttached}`
+                        message: `[Var ${variationLabel}] 📋 MASTER PROMPT (${textPrompt.length} chars):\n${"=".repeat(60)}\n${textPrompt}\n${"=".repeat(60)}\n📎 FILES: ${fileParts.length}/${totalAgentFiles} attached (${excludedCount} excluded)\n📎 ATTACHED: ${fileNamesAttached}`
                     });
 
                     // Generate with Tool Loop (Max 3 turns)
+                    // Use Chat API for proper multi-turn function calling
                     let toolTrace = "";
-                    let currentPromptParts: any[] = [...fileParts, { text: textPrompt }];
                     let finalResponseText = "";
+
+                    // AUDIT TRAIL: Track sources retrieved during this block
+                    const blockSources: any[] = [];
+
+                    // Capture file context as sources - ONLY NON-EXCLUDED FILES
+                    const excludedSet = new Set(args.excludedFileIds || []);
+                    const isExcluded = (f: any) => {
+                        const idStr = f._id ? String(f._id) : "";
+                        return excludedSet.has(idStr) || excludedSet.has(f.name);
+                    };
+
+                    const agentFiles = agent.files || [];
+                    const parentFiles = parentAgent?.files || [];
+                    [...parentFiles, ...agentFiles]
+                        .filter((f: any) => !isExcluded(f)) // Only include non-excluded files
+                        .forEach((f: any) => {
+                            blockSources.push({
+                                type: "FILE",
+                                fileName: f.name,
+                                chunkText: `[Full file attached: ${f.name}]`,
+                            });
+                        });
 
                     const tools = [{
                         functionDeclarations: [{
                             name: "search_knowledge_base",
-                            description: "Search the vector database for specific knowledge, facts, or methodology when the provided context is insufficient.",
+                            description: `MANDATORY: Search the proprietary knowledge base before generating ANY content. This tool contains the ONLY valid source of transformation methodologies, state-shift protocols, and script techniques. You MUST call this tool at least once before writing. Do NOT rely on general knowledge - our specific methodologies take precedence.`,
                             parameters: {
                                 type: "OBJECT" as any,
                                 properties: {
-                                    query: { type: "STRING" as any, description: "The targeted search term or question." }
+                                    query: { type: "STRING" as any, description: "The search query - include the user's arena, energy state, or specific transformation goal." }
                                 },
                                 required: ["query"]
                             }
@@ -804,17 +846,24 @@ export const generateBatchVariations = action({
 
                     const model = genAI.getGenerativeModel({ model: modelId, tools: tools });
 
-                    // Simple Turn Loop
+                    // Build conversation history as a proper contents array
+                    const contents: any[] = [];
+
+                    // Initial user message with files and prompt
+                    const initialParts: any[] = [...fileParts, { text: textPrompt }];
+                    contents.push({ role: "user", parts: initialParts });
+
+                    // Turn Loop (max 3 turns for tool calls)
                     for (let turn = 0; turn < 3; turn++) {
                         await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Neural processing (Turn ${turn + 1})...` });
 
-                        const result = await model.generateContent(currentPromptParts);
+                        const result = await model.generateContent({ contents });
                         const response = result.response;
                         const calls = response.functionCalls();
 
                         if (calls && calls.length > 0) {
-                            // Handle Tools
-                            const call = calls[0]; // Handle first call for now
+                            // Handle Tool Call
+                            const call = calls[0];
                             if (call.name === "search_knowledge_base") {
                                 const query = (call.args as any).query;
                                 toolTrace += `[Turn ${turn}] Searched: "${query}"\n`;
@@ -831,15 +880,32 @@ export const generateBatchVariations = action({
                                 const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
                                 const knowledgeResponse = chunks.map(c => c.text).join("\n\n");
 
-                                // Append History: 
-                                // 1. Model's Function Call
-                                currentPromptParts.push(response.candidates?.[0].content);
-                                // 2. Function Response
-                                currentPromptParts.push({
-                                    functionResponse: {
-                                        name: "search_knowledge_base",
-                                        response: { name: "search_knowledge_base", content: knowledgeResponse }
-                                    }
+                                // AUDIT TRAIL: Capture RAG sources
+                                chunks.forEach((chunk, idx) => {
+                                    blockSources.push({
+                                        type: "RAG",
+                                        query: query,
+                                        fileName: "Knowledge Base",
+                                        chunkText: chunk.text.substring(0, 500), // Truncate for storage
+                                        score: searchResults[idx]._score,
+                                    });
+                                });
+
+                                // Append model's function call to history
+                                contents.push({
+                                    role: "model",
+                                    parts: [{ functionCall: { name: call.name, args: call.args } }]
+                                });
+
+                                // Append function response to history
+                                contents.push({
+                                    role: "user",
+                                    parts: [{
+                                        functionResponse: {
+                                            name: "search_knowledge_base",
+                                            response: { content: knowledgeResponse }
+                                        }
+                                    }]
                                 });
                             }
                         } else {
@@ -853,22 +919,38 @@ export const generateBatchVariations = action({
 
                     await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Parsing neural response...` });
 
-                    // Parse
+                    // Parse - extract content, reasoning, and citations
                     let content = finalResponseText;
-                    let reasoning = toolTrace; // Start reasoning with tool trace
+                    let reasoning = toolTrace; // Start with tool trace
+                    let aiCitations: any[] = [];
+
                     try {
                         const jsonMatch = finalResponseText.match(/\{[\s\S]*\}/);
                         if (jsonMatch) {
                             const parsed = JSON.parse(jsonMatch[0]);
                             content = parsed.content || parsed.script || finalResponseText;
-                            reasoning = parsed.reasoning || "";
+                            reasoning = parsed.reasoning || toolTrace;
+
+                            // Extract AI-provided citations if present
+                            if (parsed.citations && Array.isArray(parsed.citations)) {
+                                aiCitations = parsed.citations;
+                                // Merge AI citations into sources
+                                aiCitations.forEach((cit: any) => {
+                                    blockSources.push({
+                                        type: "CITATION",
+                                        fileName: cit.source || "AI Reference",
+                                        chunkText: cit.excerpt || cit.text || "",
+                                        citation: cit.usage || cit.how_used || "",
+                                    });
+                                });
+                            }
                         }
                     } catch (e) { console.log("JSON parse fail", e); }
 
                     // Update Chain Context
                     chainContext += `\n\n[Block ${blockOrder}]: ${content}`;
 
-                    // Payload - Include generationRunId for version tracking
+                    // Payload - Include generationRunId for version tracking + AUDIT TRAIL
                     createdBlocksPayload.push({
                         sessionId: args.sessionId,
                         generationRunId, // Link to version history
@@ -883,7 +965,10 @@ export const generateBatchVariations = action({
                         status: "COMPLETED",
                         agentId: agentId,
                         isLocked: false,
-                        templateId: undefined // Explicitly undefined if not using templates
+                        templateId: undefined, // Explicitly undefined if not using templates
+                        // AUDIT TRAIL FIELDS
+                        sources: blockSources,
+                        promptSnapshot: textPrompt.substring(0, 8000), // Truncate to avoid storage bloat
                     });
                 }
                 return createdBlocksPayload;
@@ -1074,14 +1159,14 @@ export const previewBatchConstruct = action({
         // 4. Transform Files - include vectorization status for UI toggle defaults
         type ContextFile = { id: string; name: string; type: string; source: string; isVectorized: boolean };
         const filesOnly: ContextFile[] = (agent.files || []).map((f: any) => ({
-            id: f._id || f.name, // Unique identifier for toggle
+            id: f._id ? String(f._id) : f.name, // Unique identifier for toggle (convert to string)
             name: f.name,
             type: f.mime_type,
             source: `Agent: ${agent.name}`,
             isVectorized: f.ingestionStatus === "completed" && (f.chunkCount || 0) > 0 // True if file has been vectorized
         }));
         const parentFilesOnly: ContextFile[] = parentAgent ? (parentAgent.files || []).map((f: any) => ({
-            id: f._id || f.name,
+            id: f._id ? String(f._id) : f.name, // Convert to string
             name: f.name,
             type: f.mime_type,
             source: `Director: ${parentAgent.name}`,
@@ -1105,13 +1190,13 @@ export const previewBatchConstruct = action({
                         tools: [{
                             functionDeclarations: [{
                                 name: "search_knowledge_base",
-                                description: "Search the vector database for specific knowledge, facts, or methodology when the provided context is insufficient.",
+                                description: `MANDATORY: Search the proprietary knowledge base before generating ANY content. This tool contains the ONLY valid source of transformation methodologies, state-shift protocols, and script techniques. You MUST call this tool at least once before writing. Do NOT rely on general knowledge - our specific methodologies take precedence.`,
                                 parameters: {
                                     type: "OBJECT" as any, // TS coercion for Gemini SDK
                                     properties: {
                                         query: {
                                             type: "STRING" as any,
-                                            description: "The targeted search term or question."
+                                            description: "The search query - include the user's arena, energy state, or specific transformation goal."
                                         }
                                     },
                                     required: ["query"]

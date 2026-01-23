@@ -163,6 +163,17 @@ export default defineSchema({
         status: v.string(), // "PENDING" | "RUNNING" | "COMPLETED" | "FAILED"
         isLocked: v.boolean(),
 
+        // Audit Trail Fields (NEW)
+        sources: v.optional(v.array(v.object({
+            type: v.string(),                    // "RAG" | "FILE" | "CONTEXT"
+            query: v.optional(v.string()),       // Search query used (for RAG)
+            fileName: v.optional(v.string()),    // Source file name
+            chunkText: v.string(),               // The actual text retrieved
+            score: v.optional(v.number()),       // Similarity score (for RAG)
+            citation: v.optional(v.string())     // How AI cited this in reasoning
+        }))),
+        promptSnapshot: v.optional(v.string()),  // The exact prompt sent for this block
+
         rating: v.optional(v.string()), // "THUMBS_UP" | "THUMBS_DOWN"
         feedback: v.optional(v.string()) // "Too robotic", "Missed tone"
     })

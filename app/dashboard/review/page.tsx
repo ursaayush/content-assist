@@ -9,7 +9,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { FileText, CheckCircle, ArrowRight, Loader2, Copy, History, Clock, ChevronRight, Trash2 } from "lucide-react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FileText, CheckCircle, ArrowRight, Loader2, Copy, History, Clock, ChevronRight, Trash2, Eye, Brain, BookOpen, FileCode, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { Id } from "@/convex/_generated/dataModel";
 
@@ -273,11 +274,99 @@ export default function ReviewPage() {
                                                 {block.generatedText || <span className="italic opacity-50 text-base font-sans">Generating content...</span>}
                                             </div>
 
-                                            {block.reasoning && (
-                                                <div className="text-xs text-muted-foreground italic pl-4 border-l-2 border-primary/20">
-                                                    AI Note: {block.reasoning}
-                                                </div>
-                                            )}
+                                            {/* AUDIT TRAIL PANEL */}
+                                            <Collapsible className="not-prose">
+                                                <CollapsibleTrigger className="flex items-center gap-2 text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer group">
+                                                    <Eye className="w-3 h-3" />
+                                                    <span>View Audit Trail</span>
+                                                    <ChevronDown className="w-3 h-3 transition-transform group-data-[state=open]:rotate-180" />
+                                                    {block.sources && block.sources.length > 0 && (
+                                                        <Badge variant="secondary" className="text-[9px] ml-2">
+                                                            {block.sources.length} sources
+                                                        </Badge>
+                                                    )}
+                                                </CollapsibleTrigger>
+                                                <CollapsibleContent className="mt-4 space-y-4 p-4 bg-muted/30 rounded-lg border border-border/50">
+                                                    {/* AI Reasoning */}
+                                                    {block.reasoning && (
+                                                        <div className="space-y-2">
+                                                            <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-muted-foreground">
+                                                                <Brain className="w-3 h-3 text-primary" />
+                                                                AI Reasoning
+                                                            </h4>
+                                                            <p className="text-sm text-foreground/80 leading-relaxed whitespace-pre-wrap">
+                                                                {block.reasoning}
+                                                            </p>
+                                                        </div>
+                                                    )}
+
+                                                    {/* Knowledge Sources */}
+                                                    {block.sources && block.sources.length > 0 && (
+                                                        <div className="space-y-2">
+                                                            <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-muted-foreground">
+                                                                <BookOpen className="w-3 h-3 text-primary" />
+                                                                Knowledge Sources
+                                                            </h4>
+                                                            <div className="space-y-2 max-h-64 overflow-y-auto">
+                                                                {block.sources.map((source: any, idx: number) => (
+                                                                    <div key={idx} className="text-xs p-3 bg-background rounded-lg border border-border/30">
+                                                                        <div className="flex items-center gap-2 mb-2">
+                                                                            <Badge
+                                                                                variant={source.type === "RAG" ? "default" : source.type === "FILE" ? "secondary" : "outline"}
+                                                                                className="text-[9px]"
+                                                                            >
+                                                                                {source.type}
+                                                                            </Badge>
+                                                                            {source.fileName && (
+                                                                                <span className="text-muted-foreground">{source.fileName}</span>
+                                                                            )}
+                                                                            {source.score && (
+                                                                                <Badge variant="outline" className="text-[9px] ml-auto">
+                                                                                    Score: {source.score.toFixed(2)}
+                                                                                </Badge>
+                                                                            )}
+                                                                        </div>
+                                                                        {source.query && (
+                                                                            <p className="text-[10px] text-muted-foreground mb-1">
+                                                                                Query: &quot;{source.query}&quot;
+                                                                            </p>
+                                                                        )}
+                                                                        <p className="text-muted-foreground line-clamp-3">
+                                                                            {source.chunkText}
+                                                                        </p>
+                                                                        {source.citation && (
+                                                                            <p className="text-primary/80 mt-1 italic">
+                                                                                Usage: {source.citation}
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
+
+                                                    {/* Prompt Snapshot */}
+                                                    {block.promptSnapshot && (
+                                                        <details className="group">
+                                                            <summary className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-muted-foreground cursor-pointer list-none">
+                                                                <FileCode className="w-3 h-3 text-primary" />
+                                                                View Full Prompt
+                                                                <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                                                            </summary>
+                                                            <pre className="mt-2 text-[10px] p-4 bg-black/50 rounded-lg overflow-auto max-h-64 text-green-400/80 font-mono whitespace-pre-wrap">
+                                                                {block.promptSnapshot}
+                                                            </pre>
+                                                        </details>
+                                                    )}
+
+                                                    {/* No audit data message */}
+                                                    {!block.reasoning && (!block.sources || block.sources.length === 0) && !block.promptSnapshot && (
+                                                        <p className="text-xs text-muted-foreground italic text-center py-4">
+                                                            No audit data available for this block (pre-existing generation)
+                                                        </p>
+                                                    )}
+                                                </CollapsibleContent>
+                                            </Collapsible>
 
                                             {i < currentBlocks.length - 1 && <hr className="border-border/50 my-8" />}
                                         </div>

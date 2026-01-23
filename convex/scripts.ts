@@ -219,6 +219,16 @@ export const createBlockRaw = mutation({
         agentId: v.optional(v.id("agents")),
         isLocked: v.boolean(),
         templateId: v.optional(v.id("blockTemplates")),
+        // Audit Trail Fields (NEW)
+        sources: v.optional(v.array(v.object({
+            type: v.string(),
+            query: v.optional(v.string()),
+            fileName: v.optional(v.string()),
+            chunkText: v.string(),
+            score: v.optional(v.number()),
+            citation: v.optional(v.string())
+        }))),
+        promptSnapshot: v.optional(v.string()),
     },
     handler: async (ctx, args) => {
         await ctx.db.insert("scriptBlocks", {
@@ -235,7 +245,10 @@ export const createBlockRaw = mutation({
             status: args.status,
             agentId: args.agentId,
             isLocked: args.isLocked,
-            templateId: args.templateId
+            templateId: args.templateId,
+            // Audit Trail Fields
+            sources: args.sources,
+            promptSnapshot: args.promptSnapshot,
         });
     }
 });

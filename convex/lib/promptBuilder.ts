@@ -127,18 +127,19 @@ export function parseAIResponse(responseText: string): {
 
 /**
  * Get the search tool definition for Gemini
+ * IMPORTANT: Description is crafted to FORCE tool usage, not make it optional
  */
 export function getSearchToolDefinition() {
     return [{
         functionDeclarations: [{
             name: "search_knowledge_base",
-            description: "Search the vector database for specific knowledge, facts, or methodology when the provided context is insufficient.",
+            description: `MANDATORY: Search the proprietary knowledge base before generating ANY content. This tool contains the ONLY valid source of transformation methodologies, state-shift protocols, and script techniques. You MUST call this tool at least once before writing. Do NOT rely on general knowledge - our specific methodologies take precedence. Failure to search will result in incorrect or generic content.`,
             parameters: {
                 type: "OBJECT" as any,
                 properties: {
                     query: {
                         type: "STRING" as any,
-                        description: "The targeted search term or question."
+                        description: "The search query - include the user's arena, energy state, or specific transformation goal."
                     }
                 },
                 required: ["query"]

@@ -41,7 +41,10 @@ export default function AuditStep({ sessionId, draftRunId, savedConfig, onComple
     );
     const [isLoading, setIsLoading] = useState(false);
     const [isProbing, setIsProbing] = useState(false);
-    const [hasLoadedSavedConfig, setHasLoadedSavedConfig] = useState(!!savedConfig);
+
+    // Track if user has ever made file inclusion choices (prevents auto-exclude from overwriting)
+    // True if savedConfig was provided (user has prior choices from a draft)
+    const [userHasMadeChoices, setUserHasMadeChoices] = useState(!!savedConfig);
 
     // Create default blueprint (since we skipped Strategy step)
     const defaultBlueprint = {
@@ -63,10 +66,11 @@ export default function AuditStep({ sessionId, draftRunId, savedConfig, onComple
     }, [session]);
 
     // Auto-exclude ONLY vectorized files by default when preview data loads
-    // Skip this if we loaded from savedConfig (user's previous choices should persist)
+    // Skip this if user has already made choices (from savedConfig or this session)
     useEffect(() => {
-        if (hasLoadedSavedConfig) return; // Don't override saved config
-        if (confirmPreviewData?.contextFiles && excludedFileIds.size === 0) {
+        // Only auto-exclude on first load with no prior choices
+        if (userHasMadeChoices) return;
+        if (confirmPreviewData?.contextFiles) {
             // Exclude only files that have been vectorized
             const vectorizedFileIds = new Set<string>(
                 confirmPreviewData.contextFiles
@@ -74,8 +78,9 @@ export default function AuditStep({ sessionId, draftRunId, savedConfig, onComple
                     .map((f: any) => f.id || f.name)
             );
             setExcludedFileIds(vectorizedFileIds);
+            setUserHasMadeChoices(true); // Mark that defaults have been applied
         }
-    }, [confirmPreviewData, hasLoadedSavedConfig]);
+    }, [confirmPreviewData, userHasMadeChoices]);
 
     // Load preview (optionally skip probe for speed)
     const loadPreview = async (skipProbe: boolean = false) => {
