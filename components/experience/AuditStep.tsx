@@ -12,6 +12,7 @@ import { Eye, Zap, Package, Map, Loader2, X, ArrowLeft, FileText, ArrowRight, Te
 import { Id } from "@/convex/_generated/dataModel";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import CacheManager from "./CacheManager";
 
 interface AuditStepProps {
     sessionId: Id<"sessions">;
@@ -42,6 +43,7 @@ export default function AuditStep({ sessionId, draftRunId, savedConfig, onComple
     );
     const [isLoading, setIsLoading] = useState(false);
     const [isProbing, setIsProbing] = useState(false);
+    const [skipRag, setSkipRag] = useState(true); // Default ON for cost savings
 
     const [userHasMadeChoices, setUserHasMadeChoices] = useState(!!savedConfig);
 
@@ -171,7 +173,8 @@ export default function AuditStep({ sessionId, draftRunId, savedConfig, onComple
             excludedFileIds,
             editedSections: editableSections,
             config: editableConfig,
-            contextFiles: confirmPreviewData.contextFiles
+            contextFiles: confirmPreviewData.contextFiles,
+            skipRag // Pass the toggle value
         });
     };
 
@@ -223,17 +226,34 @@ export default function AuditStep({ sessionId, draftRunId, savedConfig, onComple
                         </div>
                     </div>
 
-                    {/* Probe Button */}
-                    <Button
-                        onClick={handleProbeAudit}
-                        disabled={isProbing || isLoading}
-                        variant={confirmPreviewData?.isProbed ? "outline" : "gradient"}
-                        size="sm"
-                        className="gap-2"
-                    >
-                        {isProbing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-                        {confirmPreviewData?.isProbed ? "Re-Probe" : "Probe RAG"}
-                    </Button>
+                    {/* Skip RAG Toggle + Probe Button */}
+                    <div className="flex items-center gap-4">
+                        {/* Skip RAG Toggle */}
+                        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/50 border border-slate-700/50">
+                            <div className="text-right">
+                                <p className="text-[10px] font-bold text-white">Skip RAG</p>
+                                <p className="text-[9px] text-emerald-400">{skipRag ? "~90% cheaper" : "Uses vectors"}</p>
+                            </div>
+                            <Switch
+                                checked={skipRag}
+                                onCheckedChange={setSkipRag}
+                            />
+                        </div>
+
+                        {/* Probe Button - only show if RAG is enabled */}
+                        {!skipRag && (
+                            <Button
+                                onClick={handleProbeAudit}
+                                disabled={isProbing || isLoading}
+                                variant={confirmPreviewData?.isProbed ? "outline" : "gradient"}
+                                size="sm"
+                                className="gap-2"
+                            >
+                                {isProbing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+                                {confirmPreviewData?.isProbed ? "Re-Probe" : "Probe RAG"}
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 {/* Tab Navigation */}
@@ -361,6 +381,11 @@ export default function AuditStep({ sessionId, draftRunId, savedConfig, onComple
                                         </div>
                                     )}
                                 </div>
+                            </div>
+
+                            {/* Cache Manager - Full Width */}
+                            <div className="p-5 border-t border-slate-800/80">
+                                <CacheManager />
                             </div>
                         </div>
                     ) : (

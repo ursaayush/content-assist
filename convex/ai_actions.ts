@@ -647,7 +647,8 @@ export const generateBatchVariations = action({
         variationCount: v.optional(v.number()),
         configOverrides: v.optional(v.any()),
         excludedFileIds: v.optional(v.array(v.string())), // Files to exclude from AI request
-        editedSections: v.optional(v.any()) // Custom prompt section overrides { index: content }
+        editedSections: v.optional(v.any()), // Custom prompt section overrides { index: content }
+        skipRag: v.optional(v.boolean()) // When true, skip RAG tools and use full PDF caching for cost savings
     },
     handler: async (ctx, args): Promise<{ success: boolean; count?: number; error?: string; message?: string; generationRunId?: Id<"generationRuns"> }> => {
         const checkSession = await ctx.runQuery(api.sessions.getSession, { id: args.sessionId });
@@ -735,6 +736,69 @@ export const generateBatchVariations = action({
             status: "RUNNING",
         });
 
+        // =============================================
+        // CONTEXT CACHING: Collect and cache all files upfront
+        // =============================================
+        // Collect all unique file URIs from all agents that will be used
+        const allFileUris: Set<string> = new Set();
+        const excludedSet = new Set(args.excludedFileIds || []);
+        const isFileExcluded = (f: any) => {
+            const idStr = f._id ? String(f._id) : "";
+            return excludedSet.has(idStr) || excludedSet.has(f.name);
+        };
+
+        // Collect from orchestrator agent
+        if (orchestratorAgentId) {
+            const orchestrator: any = await ctx.runQuery(api.ai.getAgentDetails, { agentId: orchestratorAgentId });
+            orchestrator?.files?.filter((f: any) => !isFileExcluded(f) && f.gemini_uri)
+                .forEach((f: any) => allFileUris.add(f.gemini_uri));
+        }
+
+        // Collect from all block agents
+        for (const block of blocks) {
+            const blockAgentId = block.agentId || orchestratorAgentId;
+            if (blockAgentId) {
+                const blockAgent: any = await ctx.runQuery(api.ai.getAgentDetails, { agentId: blockAgentId });
+                blockAgent?.files?.filter((f: any) => !isFileExcluded(f) && f.gemini_uri)
+                    .forEach((f: any) => allFileUris.add(f.gemini_uri));
+            }
+        }
+
+        // Create cache if we have files
+        let cachedContentName: string | undefined;
+        const modelId = firstAgent?.model || "gemini-1.5-flash-8b";
+
+        if (allFileUris.size > 0) {
+            try {
+                await ctx.runMutation(api.sessions.addSessionLog, {
+                    sessionId: args.sessionId,
+                    message: `[CACHE] Creating context cache for ${allFileUris.size} files...`
+                });
+
+                const cacheResult = await ctx.runAction(api.cacheManager.getOrCreateContextCache, {
+                    fileUris: Array.from(allFileUris),
+                    modelName: modelId,
+                    ttlSeconds: 28800 // 8 hours
+                });
+
+                cachedContentName = cacheResult.cacheName;
+                await ctx.runMutation(api.sessions.addSessionLog, {
+                    sessionId: args.sessionId,
+                    message: `[CACHE] ${cacheResult.isNew ? "Created new" : "Reusing existing"} cache: ${cacheResult.tokenCount || "?"} tokens cached`
+                });
+            } catch (cacheError: any) {
+                console.error("[CACHE] Failed to create cache, falling back to non-cached:", cacheError.message);
+                await ctx.runMutation(api.sessions.addSessionLog, {
+                    sessionId: args.sessionId,
+                    message: `[CACHE] Cache failed, using direct upload (${cacheError.message})`
+                });
+            }
+        }
+
+        // Token usage accumulators for final summary
+        let totalInputTokens = 0;
+        let totalOutputTokens = 0;
+        let totalCachedTokens = 0;
 
         try {
             const variationPromises = variations.map(async (variationLabel) => {
@@ -803,10 +867,9 @@ export const generateBatchVariations = action({
                         message: `[Var ${variationLabel}] 📋 MASTER PROMPT (${textPrompt.length} chars):\n${"=".repeat(60)}\n${textPrompt}\n${"=".repeat(60)}\n📎 FILES: ${fileParts.length}/${totalAgentFiles} attached (${excludedCount} excluded)\n📎 ATTACHED: ${fileNamesAttached}`
                     });
 
+
                     // Generate with Tool Loop (Max 3 turns)
                     // Use Chat API for proper multi-turn function calling
-                    let toolTrace = "";
-                    let finalResponseText = "";
 
                     // AUDIT TRAIL: Track sources retrieved during this block
                     const blockSources: any[] = [];
@@ -830,92 +893,160 @@ export const generateBatchVariations = action({
                             });
                         });
 
-                    const tools = [{
-                        functionDeclarations: [{
-                            name: "search_knowledge_base",
-                            description: `MANDATORY: Search the proprietary knowledge base before generating ANY content. This tool contains the ONLY valid source of transformation methodologies, state-shift protocols, and script techniques. You MUST call this tool at least once before writing. Do NOT rely on general knowledge - our specific methodologies take precedence.`,
-                            parameters: {
-                                type: "OBJECT" as any,
-                                properties: {
-                                    query: { type: "STRING" as any, description: "The search query - include the user's arena, energy state, or specific transformation goal." }
-                                },
-                                required: ["query"]
-                            }
-                        }]
-                    }];
+                    // =============================================
+                    // SKIP RAG MODE vs RAG MODE
+                    // =============================================
+                    const useSkipRag = args.skipRag !== false; // Default to true for cost savings
 
-                    const model = genAI.getGenerativeModel({ model: modelId, tools: tools });
+                    let finalResponseText = "";
+                    let toolTrace = "";
 
-                    // Build conversation history as a proper contents array
-                    const contents: any[] = [];
+                    if (useSkipRag) {
+                        // SKIP RAG MODE: Use caching, no tools
+                        // This gives 80-90% cost reduction
+                        const model = genAI.getGenerativeModel({ model: modelId });
 
-                    // Initial user message with files and prompt
-                    const initialParts: any[] = [...fileParts, { text: textPrompt }];
-                    contents.push({ role: "user", parts: initialParts });
-
-                    // Turn Loop (max 3 turns for tool calls)
-                    for (let turn = 0; turn < 3; turn++) {
-                        await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Neural processing (Turn ${turn + 1})...` });
-
-                        const result = await model.generateContent({ contents });
-                        const response = result.response;
-                        const calls = response.functionCalls();
-
-                        if (calls && calls.length > 0) {
-                            // Handle Tool Call
-                            const call = calls[0];
-                            if (call.name === "search_knowledge_base") {
-                                const query = (call.args as any).query;
-                                toolTrace += `[Turn ${turn}] Searched: "${query}"\n`;
-                                await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Agent invoking Tool: Search("${query}")...` });
-
-                                // Perform Search
-                                const embedModel = genAI.getGenerativeModel({ model: "text-embedding-004" });
-                                const embedResult = await embedModel.embedContent(query);
-                                const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
-                                    vector: embedResult.embedding.values,
-                                    limit: 5
-                                });
-                                const chunkIds = searchResults.map(r => r._id);
-                                const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
-                                const knowledgeResponse = chunks.map(c => c.text).join("\n\n");
-
-                                // AUDIT TRAIL: Capture RAG sources
-                                chunks.forEach((chunk, idx) => {
-                                    blockSources.push({
-                                        type: "RAG",
-                                        query: query,
-                                        fileName: "Knowledge Base",
-                                        chunkText: chunk.text.substring(0, 500), // Truncate for storage
-                                        score: searchResults[idx]._score,
-                                    });
-                                });
-
-                                // Append model's function call to history
-                                contents.push({
-                                    role: "model",
-                                    parts: [{ functionCall: { name: call.name, args: call.args } }]
-                                });
-
-                                // Append function response to history
-                                contents.push({
-                                    role: "user",
-                                    parts: [{
-                                        functionResponse: {
-                                            name: "search_knowledge_base",
-                                            response: { content: knowledgeResponse }
-                                        }
-                                    }]
-                                });
-                            }
+                        // Build content - use cache if available
+                        const contents: any[] = [];
+                        if (cachedContentName) {
+                            contents.push({ role: "user", parts: [{ text: textPrompt }] });
                         } else {
-                            // Text Response - Final
-                            finalResponseText = response.text();
-                            break;
+                            contents.push({ role: "user", parts: [...fileParts, { text: textPrompt }] });
                         }
-                    }
 
-                    if (!finalResponseText) finalResponseText = "Agent failed to generate text after tool loop.";
+                        await ctx.runMutation(api.sessions.addSessionLog, {
+                            sessionId: args.sessionId,
+                            message: `[Var ${variationLabel}] Generating (Skip RAG mode${cachedContentName ? ' + CACHED' : ''})...`
+                        });
+
+                        const generateConfig: any = { contents };
+                        if (cachedContentName) {
+                            generateConfig.cachedContent = cachedContentName;
+                        }
+
+                        const result = await model.generateContent(generateConfig);
+                        const response = result.response;
+
+                        // TOKEN INSTRUMENTATION - data directly from Gemini API
+                        const usage = response.usageMetadata;
+                        if (usage) {
+                            const cachedTokens = (usage as any).cachedContentTokenCount || 0;
+                            // Accumulate for final summary
+                            totalInputTokens += usage.promptTokenCount || 0;
+                            totalOutputTokens += usage.candidatesTokenCount || 0;
+                            totalCachedTokens += cachedTokens;
+
+                            await ctx.runMutation(api.sessions.addSessionLog, {
+                                sessionId: args.sessionId,
+                                message: `[TOKENS] In: ${usage.promptTokenCount} | Out: ${usage.candidatesTokenCount} | Cached: ${cachedTokens} | Total: ${usage.totalTokenCount}`
+                            });
+                        }
+
+                        finalResponseText = response.text();
+                        toolTrace = "[Skip RAG Mode - Direct PDF context]";
+
+                    } else {
+                        // RAG MODE: Use tools, no caching (Gemini limitation)
+                        const tools = [{
+                            functionDeclarations: [{
+                                name: "search_knowledge_base",
+                                description: `MANDATORY: Search the proprietary knowledge base before generating ANY content.`,
+                                parameters: {
+                                    type: "OBJECT" as any,
+                                    properties: {
+                                        query: { type: "STRING" as any, description: "The search query." }
+                                    },
+                                    required: ["query"]
+                                }
+                            }]
+                        }];
+
+                        const model = genAI.getGenerativeModel({ model: modelId, tools: tools });
+                        const contents: any[] = [];
+                        contents.push({ role: "user", parts: [...fileParts, { text: textPrompt }] });
+
+                        // Turn Loop for tool calls
+                        for (let turn = 0; turn < 3; turn++) {
+                            await ctx.runMutation(api.sessions.addSessionLog, {
+                                sessionId: args.sessionId,
+                                message: `[Var ${variationLabel}] Neural processing (Turn ${turn + 1})...`
+                            });
+
+                            const result = await model.generateContent({ contents });
+                            const response = result.response;
+
+                            // TOKEN INSTRUMENTATION - data directly from Gemini API
+                            const usage = response.usageMetadata;
+                            if (usage) {
+                                const cachedTokens = (usage as any).cachedContentTokenCount || 0;
+                                // Accumulate for final summary
+                                totalInputTokens += usage.promptTokenCount || 0;
+                                totalOutputTokens += usage.candidatesTokenCount || 0;
+                                totalCachedTokens += cachedTokens;
+
+                                await ctx.runMutation(api.sessions.addSessionLog, {
+                                    sessionId: args.sessionId,
+                                    message: `[TOKENS] In: ${usage.promptTokenCount} | Out: ${usage.candidatesTokenCount} | Cached: ${cachedTokens} | Total: ${usage.totalTokenCount}`
+                                });
+                            }
+
+                            const calls = response.functionCalls();
+
+                            if (calls && calls.length > 0) {
+                                const call = calls[0];
+                                if (call.name === "search_knowledge_base") {
+                                    const query = (call.args as any).query;
+                                    toolTrace += `[Turn ${turn}] Searched: "${query}"\n`;
+                                    await ctx.runMutation(api.sessions.addSessionLog, {
+                                        sessionId: args.sessionId,
+                                        message: `[Var ${variationLabel}] Agent invoking Tool: Search("${query}")...`
+                                    });
+
+                                    // Perform Search
+                                    const embedModel = genAI.getGenerativeModel({ model: "text-embedding-004" });
+                                    const embedResult = await embedModel.embedContent(query);
+                                    const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
+                                        vector: embedResult.embedding.values,
+                                        limit: 5
+                                    });
+                                    const chunkIds = searchResults.map(r => r._id);
+                                    const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
+                                    const knowledgeResponse = chunks.map(c => c.text).join("\n\n");
+
+                                    // Add to sources
+                                    chunks.forEach((chunk, idx) => {
+                                        blockSources.push({
+                                            type: "RAG",
+                                            query: query,
+                                            fileName: "Knowledge Base",
+                                            chunkText: chunk.text.substring(0, 500),
+                                            score: searchResults[idx]._score,
+                                        });
+                                    });
+
+                                    // Continue conversation
+                                    contents.push({
+                                        role: "model",
+                                        parts: [{ functionCall: { name: call.name, args: call.args } }]
+                                    });
+                                    contents.push({
+                                        role: "user",
+                                        parts: [{
+                                            functionResponse: {
+                                                name: "search_knowledge_base",
+                                                response: { content: knowledgeResponse }
+                                            }
+                                        }]
+                                    });
+                                }
+                            } else {
+                                finalResponseText = response.text();
+                                break;
+                            }
+                        }
+
+                        if (!finalResponseText) finalResponseText = "Agent failed to generate text after tool loop.";
+                    }
 
                     await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: `[Var ${variationLabel}] Parsing neural response...` });
 
@@ -986,15 +1117,35 @@ export const generateBatchVariations = action({
                 await ctx.runMutation(api.scripts.createBlockRaw, block);
             }
 
+            // =============================================
+            // FINAL TOKEN USAGE SUMMARY - from Gemini API
+            // =============================================
+            const inputCost = (totalInputTokens / 1_000_000) * 3.50; // $3.50 per 1M input tokens
+            const outputCost = (totalOutputTokens / 1_000_000) * 10.50; // $10.50 per 1M output tokens
+            const cachedSavings = (totalCachedTokens / 1_000_000) * 2.625; // 75% discount on cached
+            const totalCost = inputCost + outputCost - cachedSavings;
+
+            await ctx.runMutation(api.sessions.addSessionLog, {
+                sessionId: args.sessionId,
+                message: `\n═══════════════════════════════════════\n📊 GENERATION COMPLETE - TOKEN SUMMARY\n═══════════════════════════════════════\n📥 Input Tokens: ${totalInputTokens.toLocaleString()}\n📤 Output Tokens: ${totalOutputTokens.toLocaleString()}\n💾 Cached Tokens: ${totalCachedTokens.toLocaleString()}\n💰 Estimated Cost: $${totalCost.toFixed(4)}\n   (Input: $${inputCost.toFixed(4)} | Output: $${outputCost.toFixed(4)} | Saved: $${cachedSavings.toFixed(4)})\n═══════════════════════════════════════`
+            });
+
             await ctx.runMutation(api.sessions.addSessionLog, { sessionId: args.sessionId, message: "Mission Execution Successful." });
 
             // =============================================
-            // VERSIONING: Mark run as completed
+            // VERSIONING: Mark run as completed with token usage
             // =============================================
             await ctx.runMutation(internal.generationRuns.updateRunStatus, {
                 runId: generationRunId,
                 status: "COMPLETED",
                 completedAt: Date.now(),
+                tokenUsage: {
+                    inputTokens: totalInputTokens,
+                    outputTokens: totalOutputTokens,
+                    cachedTokens: totalCachedTokens,
+                    estimatedCost: totalCost,
+                    model: modelId || "gemini-pro-latest",
+                },
             });
 
             // Clear the audit snapshot (user starts fresh for next run)

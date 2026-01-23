@@ -45,12 +45,22 @@ export const updateRunStatus = internalMutation({
         runId: v.id("generationRuns"),
         status: v.string(),
         completedAt: v.optional(v.number()),
+        tokenUsage: v.optional(v.object({
+            inputTokens: v.number(),
+            outputTokens: v.number(),
+            cachedTokens: v.number(),
+            estimatedCost: v.number(),
+            model: v.optional(v.string()),
+        })),
     },
     handler: async (ctx, args) => {
-        await ctx.db.patch(args.runId, {
+        const updates: any = {
             status: args.status,
-            ...(args.completedAt && { completedAt: args.completedAt }),
-        });
+        };
+        if (args.completedAt) updates.completedAt = args.completedAt;
+        if (args.tokenUsage) updates.tokenUsage = args.tokenUsage;
+
+        await ctx.db.patch(args.runId, updates);
     },
 });
 

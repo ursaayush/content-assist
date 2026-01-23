@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { Loader2, Upload, FileText, Check, Plus, Trash2, X, Settings2, Database, Save, BrainCircuit, Search, Eye, Sparkles } from "lucide-react";
+import { Loader2, Upload, FileText, Check, Plus, Trash2, X, Settings2, Database, Save, BrainCircuit, Search, Eye, Sparkles, Clock, Coins, RefreshCw } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -68,6 +68,14 @@ export default function BrainPage() {
     const [searchQuery, setSearchQuery] = useState("");
     const [searchResults, setSearchResults] = useState<any[]>([]);
     const [isSearching, setIsSearching] = useState(false);
+
+    // Cache Management State
+    const [caches, setCaches] = useState<any[]>([]);
+    const [isLoadingCaches, setIsLoadingCaches] = useState(false);
+    const [isDeletingCache, setIsDeletingCache] = useState<string | null>(null);
+    const listCachesAction = useAction(api.cacheManager.listContextCaches);
+    const deleteCacheAction = useAction(api.cacheManager.deleteContextCache);
+    const clearAllCachesAction = useAction(api.cacheManager.clearAllContextCaches);
 
     // Vector Chunks for Inspector
     const fileChunks = useQuery(api.vectors.getChunksByFile, inspectingFile ? { fileId: inspectingFile._id } : "skip");
@@ -244,6 +252,50 @@ export default function BrainPage() {
         );
     };
 
+    // SIX: Cache Management
+    const loadCaches = async () => {
+        setIsLoadingCaches(true);
+        try {
+            const result = await listCachesAction({});
+            setCaches(result.caches);
+        } catch (e: any) {
+            toast.error("Failed to load caches: " + e.message);
+        } finally {
+            setIsLoadingCaches(false);
+        }
+    };
+
+    const handleDeleteCache = async (cacheName: string) => {
+        setIsDeletingCache(cacheName);
+        try {
+            await deleteCacheAction({ cacheName });
+            toast.success("Cache deleted");
+            setCaches(prev => prev.filter(c => c.name !== cacheName));
+        } catch (e: any) {
+            toast.error("Delete failed: " + e.message);
+        } finally {
+            setIsDeletingCache(null);
+        }
+    };
+
+    const handleClearAllCaches = async () => {
+        if (!confirm("Clear ALL cached content? Next generation will reprocess all PDFs.")) return;
+        setIsLoadingCaches(true);
+        try {
+            const result = await clearAllCachesAction({});
+            toast.success(`Cleared ${result.deletedCount} caches`);
+            setCaches([]);
+        } catch (e: any) {
+            toast.error("Clear failed: " + e.message);
+        } finally {
+            setIsLoadingCaches(false);
+        }
+    };
+
+    // Calculate storage cost
+    const totalCachedTokens = caches.reduce((sum, c) => sum + (c.tokenCount || 0), 0);
+    const estimatedStorageCost = (totalCachedTokens / 1_000_000) * 1.0; // ~$1 per 1M tokens per day
+
     return (
         <div className="h-full flex flex-col space-y-8">
             <div className="flex items-center justify-between">
@@ -257,6 +309,7 @@ export default function BrainPage() {
                 <TabsList className="w-fit bg-secondary/50">
                     <TabsTrigger value="knowledge">Knowledge Base</TabsTrigger>
                     <TabsTrigger value="agents">Agent Roster</TabsTrigger>
+                    <TabsTrigger value="cache">Context Cache</TabsTrigger>
                     <TabsTrigger value="directives">Master Directive</TabsTrigger>
                 </TabsList>
 
@@ -507,7 +560,144 @@ export default function BrainPage() {
                     </div>
                 </TabsContent>
 
-                {/* TAB 3: DIRECTIVES */}
+                {/* TAB 3: CACHE */}
+                <TabsContent value="cache" className="flex-1 mt-6">
+                    <div className="max-w-4xl mx-auto space-y-6">
+                        {/* Header */}
+                        <Card variant="glow">
+                            <CardContent className="p-5">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500/30 to-violet-500/20 flex items-center justify-center shadow-lg shadow-purple-500/20">
+                                            <Database className="w-6 h-6 text-purple-400" />
+                                        </div>
+                                        <div>
+                                            <div className="text-sm font-bold uppercase text-purple-400 tracking-wider">Context Cache</div>
+                                            <div className="text-xs text-muted-foreground mt-0.5">
+                                                PDFs cached for cost reduction • 8-hour TTL default
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-3">
+                                        <Button size="sm" variant="outline" onClick={loadCaches} disabled={isLoadingCaches}>
+                                            {isLoadingCaches ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                                        </Button>
+                                        {caches.length > 0 && (
+                                            <Button size="sm" variant="destructive" onClick={handleClearAllCaches} disabled={isLoadingCaches}>
+                                                <Trash2 className="w-4 h-4 mr-2" />
+                                                Clear All
+                                            </Button>
+                                        )}
+                                    </div>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        {/* Stats */}
+                        {caches.length > 0 && (
+                            <div className="grid grid-cols-3 gap-4">
+                                <Card className="bg-secondary/30">
+                                    <CardContent className="p-4 text-center">
+                                        <div className="text-2xl font-mono font-bold text-primary">{caches.length}</div>
+                                        <div className="text-xs text-muted-foreground uppercase">Active Caches</div>
+                                    </CardContent>
+                                </Card>
+                                <Card className="bg-secondary/30">
+                                    <CardContent className="p-4 text-center">
+                                        <div className="text-2xl font-mono font-bold text-emerald-400">{totalCachedTokens.toLocaleString()}</div>
+                                        <div className="text-xs text-muted-foreground uppercase">Tokens Cached</div>
+                                    </CardContent>
+                                </Card>
+                                <Card className="bg-secondary/30">
+                                    <CardContent className="p-4 text-center">
+                                        <div className="text-2xl font-mono font-bold text-amber-400">${estimatedStorageCost.toFixed(4)}</div>
+                                        <div className="text-xs text-muted-foreground uppercase">Est. Storage/Day</div>
+                                    </CardContent>
+                                </Card>
+                            </div>
+                        )}
+
+                        {/* Cache List */}
+                        <Card>
+                            <CardHeader>
+                                <CardTitle className="text-base flex items-center gap-2">
+                                    <Clock className="w-4 h-4 text-primary" />
+                                    Active Caches
+                                </CardTitle>
+                                <CardDescription>
+                                    Caches auto-expire after TTL. Clear manually if you update PDF files.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                                {caches.length === 0 ? (
+                                    <div className="text-center py-12 text-muted-foreground">
+                                        <Database className="w-8 h-8 mx-auto mb-3 opacity-30" />
+                                        <p className="text-sm">No active caches</p>
+                                        <p className="text-xs mt-1">Caches are created when you generate content</p>
+                                        <Button variant="outline" size="sm" className="mt-4" onClick={loadCaches}>
+                                            <RefreshCw className="w-4 h-4 mr-2" />
+                                            Refresh
+                                        </Button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2">
+                                        {caches.map((cache) => (
+                                            <div key={cache.name} className="flex items-center justify-between p-4 rounded-lg bg-secondary/30 border">
+                                                <div className="flex items-center gap-4">
+                                                    <div className="w-10 h-10 rounded-lg bg-purple-500/10 flex items-center justify-center">
+                                                        <Database className="w-5 h-5 text-purple-400" />
+                                                    </div>
+                                                    <div>
+                                                        <div className="font-mono text-sm truncate max-w-[300px]">{cache.name.split('/').pop()}</div>
+                                                        <div className="flex items-center gap-3 mt-1">
+                                                            <Badge variant="outline" className="text-[10px]">
+                                                                <Clock className="w-3 h-3 mr-1" />
+                                                                {cache.expiresIn}
+                                                            </Badge>
+                                                            {cache.tokenCount && (
+                                                                <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-400 border-emerald-500/30">
+                                                                    <Coins className="w-3 h-3 mr-1" />
+                                                                    {cache.tokenCount.toLocaleString()} tokens
+                                                                </Badge>
+                                                            )}
+                                                            <span className="text-[10px] text-muted-foreground">{cache.model}</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <Button
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    onClick={() => handleDeleteCache(cache.name)}
+                                                    disabled={isDeletingCache === cache.name}
+                                                    className="text-muted-foreground hover:text-destructive"
+                                                >
+                                                    {isDeletingCache === cache.name ? (
+                                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                                    ) : (
+                                                        <Trash2 className="w-4 h-4" />
+                                                    )}
+                                                </Button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+
+                        {/* Info Card */}
+                        <Card className="bg-amber-500/5 border-amber-500/20">
+                            <CardContent className="p-4">
+                                <h4 className="text-sm font-bold text-amber-400 mb-2">💡 Cache Storage Costs</h4>
+                                <p className="text-xs text-muted-foreground leading-relaxed">
+                                    Gemini charges ~$1 per 1M tokens per day for cached storage. For 100K tokens (typical 10 PDFs),
+                                    that's ~$0.10/day or ~$3/month. Extended caching (24+ hours) is very affordable for your use case.
+                                </p>
+                            </CardContent>
+                        </Card>
+                    </div>
+                </TabsContent>
+
+                {/* TAB 4: DIRECTIVES */}
                 <TabsContent value="directives" className="flex-1 mt-6">
                     <Card className="bg-card border-primary/20 max-w-4xl mx-auto">
                         <CardHeader>

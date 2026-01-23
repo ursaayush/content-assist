@@ -14,6 +14,7 @@ import type * as ai from "../ai.js";
 import type * as ai_actions from "../ai_actions.js";
 import type * as auditSnapshots from "../auditSnapshots.js";
 import type * as blocks from "../blocks.js";
+import type * as cacheManager from "../cacheManager.js";
 import type * as config from "../config.js";
 import type * as config_schema from "../config_schema.js";
 import type * as debug from "../debug.js";
@@ -48,6 +49,7 @@ declare const fullApi: ApiFromModules<{
   ai_actions: typeof ai_actions;
   auditSnapshots: typeof auditSnapshots;
   blocks: typeof blocks;
+  cacheManager: typeof cacheManager;
   config: typeof config;
   config_schema: typeof config_schema;
   debug: typeof debug;

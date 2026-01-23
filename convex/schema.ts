@@ -25,6 +25,15 @@ export default defineSchema({
         createdAt: v.number(),
         completedAt: v.optional(v.number()),
 
+        // Token Usage (from Gemini API - for billing/audit)
+        tokenUsage: v.optional(v.object({
+            inputTokens: v.number(),
+            outputTokens: v.number(),
+            cachedTokens: v.number(),
+            estimatedCost: v.number(),      // In dollars
+            model: v.optional(v.string()),  // Which model was used
+        })),
+
         // Optional: User notes for this run
         notes: v.optional(v.string()),      // "Tried more aggressive tone"
     })
