@@ -129,6 +129,8 @@ export default defineSchema({
         }),
         // Keeping created_at for sorting/debugging
         created_at: v.number(),
+        // Track when session was last edited (for sorting)
+        lastActivity: v.optional(v.number()),
     })
         .index("by_user_status", ["userId", "status"])
         .index("by_user_created", ["userId", "created_at"]),
