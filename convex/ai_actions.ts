@@ -10,6 +10,11 @@ import path from "path";
 import os from "os";
 import { Id } from "./_generated/dataModel";
 
+// Utility imports for better code organization
+import { withAIRetry } from "./lib/retry";
+import { enforceRateLimit, RATE_LIMITS } from "./lib/rateLimit";
+import { constructAgentPrompt as buildPrompt, parseAIResponse, getSearchToolDefinition } from "./lib/promptBuilder";
+
 // Helper to construct prompt
 // Helper to construct prompt
 // Helper to construct prompt
@@ -157,9 +162,14 @@ export const runAgent = action({
         userContext: v.any(), // JSON context
         taskPrompt: v.string(),
         phase: v.optional(v.string()), // e.g. "Diagnostics", "Editor"
-        generationModel: v.optional(v.string())
+        generationModel: v.optional(v.string()),
+        userId: v.optional(v.string()) // For rate limiting
     },
     handler: async (ctx, args) => {
+        // Rate limiting (use agentId as fallback key if no userId)
+        const rateLimitKey = `${args.userId || "anonymous"}:ai_generation`;
+        enforceRateLimit(rateLimitKey, RATE_LIMITS.AI_GENERATION);
+
         // 1. Fetch Agent & Linked Files
         const agent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: args.agentId });
         if (!agent) throw new Error("Agent not found");
@@ -174,16 +184,19 @@ export const runAgent = action({
         // 2. Construct Prompt Logic
         const { textPrompt, fileParts } = constructAgentPrompt(agent, args.userContext, args.taskPrompt, args.phase);
 
-        // 3. Generate
-        const result = await model.generateContent([
-            ...fileParts,
-            { text: textPrompt }
-        ]);
+        // 3. Generate with retry logic
+        const result = await withAIRetry(async () => {
+            return model.generateContent([
+                ...fileParts,
+                { text: textPrompt }
+            ]);
+        });
 
         const response = await result.response;
         return response.text();
     },
 });
+
 
 export const processUploadedFile = action({
     args: {
@@ -566,7 +579,8 @@ export const generateStrategy = action({
 export const searchVectors = action({
     args: {
         query: v.string(),
-        limit: v.optional(v.number())
+        limit: v.optional(v.number()),
+        fileIds: v.optional(v.array(v.id("files"))) // Optional filter by specific files
     },
     handler: async (ctx, args) => {
         const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -578,7 +592,7 @@ export const searchVectors = action({
         // 1. Embed Query
         const embedResult = await model.embedContent(args.query);
 
-        // 2. Search
+        // 2. Search with optional file filtering
         const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
             vector: embedResult.embedding.values,
             limit: args.limit || 5
@@ -588,13 +602,24 @@ export const searchVectors = action({
         const chunkIds = searchResults.map(r => r._id);
         const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
 
-        // Merge score
-        return chunks.map((c, i) => ({
-            ...c,
-            score: searchResults[i]?._score
-        }));
+        // 4. Apply file filter if specified (post-filter since Convex vector search filter is limited)
+        let filteredChunks = chunks;
+        if (args.fileIds && args.fileIds.length > 0) {
+            const fileIdSet = new Set(args.fileIds.map(id => id.toString()));
+            filteredChunks = chunks.filter(c => fileIdSet.has(c.fileId?.toString()));
+        }
+
+        // Merge scores with filtered results
+        return filteredChunks.map((c) => {
+            const searchResult = searchResults.find(r => r._id.toString() === c._id?.toString());
+            return {
+                ...c,
+                score: searchResult?._score
+            };
+        });
     }
 });
+
 
 export const generateBatchVariations = action({
     args: {

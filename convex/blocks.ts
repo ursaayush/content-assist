@@ -2,6 +2,7 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
 // Query: Fetch all blocks for a session, ordered by index, WITH template info
+// OPTIMIZED: Batch fetch templates to avoid N+1 query pattern
 export const listBlocks = query({
     args: { sessionId: v.id("sessions") },
     handler: async (ctx, args) => {
@@ -10,26 +11,43 @@ export const listBlocks = query({
             .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
             .collect();
 
-        // Manual join to get template details
-        const blocksWithTemplates = await Promise.all(
-            blocks.map(async (b) => {
-                const template = b.templateId ? await ctx.db.get(b.templateId) : null;
-                return {
-                    ...b,
-                    templateName: template?.name || "Unknown Block",
-                    phase: template?.phase || "UNKNOWN",
-                    defaultAgentId: template?.agentId, // Backup
-                    assignedAgentId: b.agentId, // Specific override
-                    agentId: b.agentId || template?.agentId, // Resolved active agent
-                    defaultDirective: template?.defaultDirective,
-                    inputRequirements: template?.inputRequirements,
-                };
-            })
+        // Batch fetch all unique template IDs (fixes N+1 query)
+        const templateIds = [...new Set(
+            blocks
+                .map(b => b.templateId)
+                .filter((id): id is NonNullable<typeof id> => id !== undefined)
+        )];
+
+        const templates = templateIds.length > 0
+            ? await Promise.all(templateIds.map(id => ctx.db.get(id)))
+            : [];
+
+        // Create lookup map for O(1) access
+        const templateMap = new Map(
+            templates
+                .filter((t): t is NonNullable<typeof t> => t !== null)
+                .map(t => [t._id, t])
         );
+
+        // Join in memory (single pass)
+        const blocksWithTemplates = blocks.map(b => {
+            const template = b.templateId ? templateMap.get(b.templateId) : null;
+            return {
+                ...b,
+                templateName: template?.name || "Unknown Block",
+                phase: template?.phase || "UNKNOWN",
+                defaultAgentId: template?.agentId,
+                assignedAgentId: b.agentId,
+                agentId: b.agentId || template?.agentId,
+                defaultDirective: template?.defaultDirective,
+                inputRequirements: template?.inputRequirements,
+            };
+        });
 
         return blocksWithTemplates.sort((a, b) => a.orderIndex - b.orderIndex);
     },
 });
+
 
 // Mutation: Update a specific block (used by AI or User)
 export const updateBlock = mutation({

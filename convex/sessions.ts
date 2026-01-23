@@ -269,6 +269,23 @@ export const updateSessionStrategy = mutation({
 export const addSessionLog = mutation({
     args: { sessionId: v.id("sessions"), message: v.string() },
     handler: async (ctx, args) => {
+        // Get existing log count for rotation
+        const existingLogs = await ctx.db
+            .query("session_logs")
+            .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+            .collect();
+
+        // Keep only last 200 logs (log rotation to prevent unbounded growth)
+        const MAX_LOGS = 200;
+        if (existingLogs.length >= MAX_LOGS) {
+            // Delete oldest logs
+            const sortedLogs = existingLogs.sort((a, b) => a.timestamp - b.timestamp);
+            const logsToDelete = sortedLogs.slice(0, existingLogs.length - MAX_LOGS + 1);
+            for (const log of logsToDelete) {
+                await ctx.db.delete(log._id);
+            }
+        }
+
         await ctx.db.insert("session_logs", {
             sessionId: args.sessionId,
             message: args.message,
@@ -276,6 +293,7 @@ export const addSessionLog = mutation({
         });
     }
 });
+
 
 export const getLogs = query({
     args: { sessionId: v.id("sessions") },

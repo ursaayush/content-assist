@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { cn } from "@/lib/utils";
+import { getCurrentUserId } from "@/lib/user";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -15,8 +16,9 @@ import { Label } from "@/components/ui/label";
 
 export default function Home() {
   const router = useRouter();
+  const userId = getCurrentUserId(); // Centralized for auth-readiness
   const createSession = useMutation(api.sessions.createSession);
-  const recentSessions = useQuery(api.sessions.listSessions, { userId: "demo_user" });
+  const recentSessions = useQuery(api.sessions.listSessions, { userId });
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [newSessionName, setNewSessionName] = useState("");
@@ -27,7 +29,7 @@ export default function Home() {
     setIsCreating(true);
     try {
       const id = await createSession({
-        userId: "demo_user",
+        userId,
         title: newSessionName,
         globalContext: {
           arena: "", energy: "",

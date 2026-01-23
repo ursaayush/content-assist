@@ -14,30 +14,107 @@ const CHUNK_OVERLAP = 200;
 
 // --- Helpers ---
 
+/**
+ * Split text into chunks using a recursive approach with multiple separators.
+ * Tries to split on paragraph breaks first, then sentences, then words.
+ * This produces semantically meaningful chunks compared to naive character splitting.
+ */
 function splitTextIntoChunks(text: string, chunkSize: number, overlap: number): string[] {
     const chunks: string[] = [];
-    let startIndex = 0;
 
-    while (startIndex < text.length) {
-        let endIndex = startIndex + chunkSize;
+    // Define separators in order of preference
+    const separators = ["\n\n", "\n", ". ", "! ", "? ", "; ", ", ", " "];
 
-        if (endIndex < text.length) {
-            const lastSpace = text.lastIndexOf(" ", endIndex);
-            if (lastSpace > startIndex) {
-                endIndex = lastSpace;
+    function recursiveSplit(text: string, separatorIndex: number): string[] {
+        // Base case: text is small enough or we've run out of separators
+        if (text.length <= chunkSize) {
+            return text.trim() ? [text.trim()] : [];
+        }
+
+        if (separatorIndex >= separators.length) {
+            // Fallback: just split by character
+            const result: string[] = [];
+            let start = 0;
+            while (start < text.length) {
+                const end = Math.min(start + chunkSize, text.length);
+                const chunk = text.slice(start, end).trim();
+                if (chunk) result.push(chunk);
+                start = end - overlap;
+                if (start <= 0 && end >= text.length) break;
+            }
+            return result;
+        }
+
+        const separator = separators[separatorIndex];
+        const parts = text.split(separator);
+
+        // If splitting didn't help, try next separator
+        if (parts.length === 1) {
+            return recursiveSplit(text, separatorIndex + 1);
+        }
+
+        // Build chunks from parts
+        const result: string[] = [];
+        let current = "";
+
+        for (const part of parts) {
+            const potentialChunk = current
+                ? current + separator + part
+                : part;
+
+            if (potentialChunk.length <= chunkSize) {
+                current = potentialChunk;
+            } else {
+                // Current chunk is ready
+                if (current.trim()) {
+                    result.push(current.trim());
+                }
+
+                // Handle oversized part recursively
+                if (part.length > chunkSize) {
+                    const subChunks = recursiveSplit(part, separatorIndex + 1);
+                    result.push(...subChunks);
+                    current = "";
+                } else {
+                    current = part;
+                }
             }
         }
 
-        const chunk = text.slice(startIndex, endIndex).trim();
-        if (chunk.length > 0) {
-            chunks.push(chunk);
+        // Don't forget the last chunk
+        if (current.trim()) {
+            result.push(current.trim());
         }
 
-        startIndex += chunkSize - overlap;
-        if (startIndex <= endIndex - chunkSize) startIndex = endIndex;
+        return result;
     }
-    return chunks;
+
+    const baseChunks = recursiveSplit(text, 0);
+
+    // Apply overlap by creating overlapping windows
+    if (overlap > 0 && baseChunks.length > 1) {
+        const overlappedChunks: string[] = [];
+        for (let i = 0; i < baseChunks.length; i++) {
+            let chunk = baseChunks[i];
+
+            // Add overlap from previous chunk
+            if (i > 0) {
+                const prevChunk = baseChunks[i - 1];
+                const overlapText = prevChunk.slice(-Math.min(overlap, prevChunk.length));
+                // Only add if it adds meaningful context
+                if (overlapText.length > 20) {
+                    chunk = overlapText + " " + chunk;
+                }
+            }
+
+            overlappedChunks.push(chunk.trim());
+        }
+        return overlappedChunks;
+    }
+
+    return baseChunks;
 }
+
 
 // --- Actions ---
 

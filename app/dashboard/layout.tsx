@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Brain, Map, Settings, LayoutGrid, LogOut } from "lucide-react";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 export default function DashboardLayout({
     children,
@@ -67,9 +68,11 @@ export default function DashboardLayout({
                 </div>
             </header>
 
-            {/* Main Content */}
+            {/* Main Content - Wrapped in ErrorBoundary to prevent app crashes */}
             <main className="flex-1 container mx-auto px-4 py-8 overflow-hidden flex flex-col">
-                {children}
+                <ErrorBoundary>
+                    {children}
+                </ErrorBoundary>
             </main>
         </div>
     );
