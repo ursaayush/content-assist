@@ -35,6 +35,7 @@ export default function BrainPage() {
     const deleteFileRef = useMutation(api.files.deleteFile);
     const setSystemConfig = useMutation(api.config.setSystemConfig);
     const searchVectorsAction = useAction(api.ai_actions.searchVectors);
+    const reVectorizeAllAction = useAction(api.ingest.reVectorizeAllFiles);
 
     // State
     const [isUploading, setIsUploading] = useState(false);
@@ -45,14 +46,14 @@ export default function BrainPage() {
     const [vectorizeDialogOpen, setVectorizeDialogOpen] = useState(false);
     const [selectedFileForIngest, setSelectedFileForIngest] = useState<string | null>(null);
     const [modelList, setModelList] = useState<{ generation: string[], embedding: string[] }>({ generation: [], embedding: [] });
-    const [selectedExtractionModel, setSelectedExtractionModel] = useState("gemini-1.5-flash-8b");
-    const [selectedEmbeddingModel, setSelectedEmbeddingModel] = useState("text-embedding-004");
+    const [selectedExtractionModel, setSelectedExtractionModel] = useState("gemini-1.5-flash");
     const listAvailableModels = useAction(api.ai_actions.listAvailableModels);
 
     // New Agent State
     const [newAgentName, setNewAgentName] = useState("");
     const [newAgentRole, setNewAgentRole] = useState("");
     const [newAgentPrompt, setNewAgentPrompt] = useState("");
+    const [newAgentProvider, setNewAgentProvider] = useState<"openai" | "gemini" | "anthropic">("gemini");
     const [newAgentModel, setNewAgentModel] = useState("gemini-1.5-flash-8b");
     const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
 
@@ -76,6 +77,12 @@ export default function BrainPage() {
     const listCachesAction = useAction(api.cacheManager.listContextCaches);
     const deleteCacheAction = useAction(api.cacheManager.deleteContextCache);
     const clearAllCachesAction = useAction(api.cacheManager.clearAllContextCaches);
+
+    // Re-vectorization State
+    const [isReVectorizing, setIsReVectorizing] = useState(false);
+    const [reVectorizationProgress, setReVectorizationProgress] = useState<{ processed: number; total: number } | null>(null);
+    const [reVectorizeDialogOpen, setReVectorizeDialogOpen] = useState(false);
+    const [reVectorizeExtractionModel, setReVectorizeExtractionModel] = useState("gemini-1.5-flash-8b");
 
     // Vector Chunks for Inspector
     const fileChunks = useQuery(api.vectors.getChunksByFile, inspectingFile ? { fileId: inspectingFile._id } : "skip");
@@ -152,7 +159,6 @@ export default function BrainPage() {
         try {
             await startIngestion({
                 fileId: selectedFileForIngest as Id<"files">,
-                embeddingModel: selectedEmbeddingModel,
                 extractionModel: selectedExtractionModel
             });
             toast.success("Background Ingestion Started 🚀");
@@ -171,7 +177,9 @@ export default function BrainPage() {
             await createAgentRef({
                 name: newAgentName,
                 role: newAgentRole || "specialist",
-                model: newAgentModel,
+                model: newAgentModel, // Legacy
+                provider: newAgentProvider,
+                providerModel: newAgentModel,
                 system_prompt: newAgentPrompt,
                 file_ids: selectedFileIds as Id<"files">[]
             });
@@ -190,7 +198,9 @@ export default function BrainPage() {
                 id: editingAgentId as Id<"agents">,
                 name: newAgentName,
                 role: newAgentRole || "specialist",
-                model: newAgentModel,
+                model: newAgentModel, // Legacy
+                provider: newAgentProvider,
+                providerModel: newAgentModel,
                 system_prompt: newAgentPrompt,
                 file_ids: selectedFileIds as Id<"files">[]
             });
@@ -206,7 +216,8 @@ export default function BrainPage() {
         setNewAgentName(agent.name);
         setNewAgentRole(agent.role);
         setNewAgentPrompt(agent.system_prompt);
-        setNewAgentModel(agent.model || "gemini-1.5-flash-8b");
+        setNewAgentProvider(agent.provider || "gemini");
+        setNewAgentModel(agent.providerModel || agent.model || "gemini-1.5-flash-8b");
         setSelectedFileIds(agent.file_ids || []);
     };
 
@@ -215,6 +226,7 @@ export default function BrainPage() {
         setNewAgentName("");
         setNewAgentRole("");
         setNewAgentPrompt("");
+        setNewAgentProvider("gemini");
         setNewAgentModel("gemini-1.5-flash-8b");
         setSelectedFileIds([]);
     };
@@ -296,6 +308,35 @@ export default function BrainPage() {
     const totalCachedTokens = caches.reduce((sum, c) => sum + (c.tokenCount || 0), 0);
     const estimatedStorageCost = (totalCachedTokens / 1_000_000) * 1.0; // ~$1 per 1M tokens per day
 
+    // SEVEN: Open Re-vectorize Dialog
+    const openReVectorizeDialog = () => {
+        setReVectorizeDialogOpen(true);
+    };
+
+    // EIGHT: Execute Re-vectorize All Files
+    const handleReVectorizeAll = async () => {
+        setReVectorizeDialogOpen(false);
+        setIsReVectorizing(true);
+        setReVectorizationProgress({ processed: 0, total: files.length });
+
+        try {
+            const result = await reVectorizeAllAction({ extractionModel: reVectorizeExtractionModel });
+            if (result.success) {
+                toast.success(`Re-vectorization complete! Processed ${result.processed} files.`);
+            } else {
+                toast.warning(`Completed with ${result.failed} errors. Processed ${result.processed} files.`);
+                if (result.errors.length > 0) {
+                    console.error("Re-vectorization errors:", result.errors);
+                }
+            }
+        } catch (e: any) {
+            toast.error("Re-vectorization failed: " + e.message);
+        } finally {
+            setIsReVectorizing(false);
+            setReVectorizationProgress(null);
+        }
+    };
+
     return (
         <div className="h-full flex flex-col space-y-8">
             <div className="flex items-center justify-between">
@@ -347,6 +388,26 @@ export default function BrainPage() {
                                     <Input type="file" className="hidden" accept=".pdf,.txt,.md" multiple onChange={handleFileUpload} disabled={isUploading} />
                                 </Card>
                             </label>
+
+                            {/* Re-vectorize Button */}
+                            <Card
+                                className="bg-amber-500/5 border-amber-500/30 hover:border-amber-400 hover:bg-amber-500/10 transition-colors h-full flex items-center px-6 cursor-pointer"
+                                onClick={openReVectorizeDialog}
+                            >
+                                <div className="flex items-center gap-3">
+                                    {isReVectorizing ? (
+                                        <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
+                                    ) : (
+                                        <RefreshCw className="w-5 h-5 text-amber-400" />
+                                    )}
+                                    <div>
+                                        <span className="text-sm font-medium text-amber-400">
+                                            {isReVectorizing ? "Re-vectorizing..." : "Re-vectorize All"}
+                                        </span>
+                                        <p className="text-[10px] text-amber-400/70">OpenAI Embeddings</p>
+                                    </div>
+                                </div>
+                            </Card>
                         </div>
 
                         {/* Files List */}
@@ -448,7 +509,13 @@ export default function BrainPage() {
                                                 <Database className="w-3 h-3" /> {agent.file_ids.length} Sources
                                             </Badge>
                                         )}
-                                        <Badge variant="outline" className="text-[10px]">{agent.model || "Flash 8b"}</Badge>
+                                        <Badge variant="outline" className={`text-[10px] ${agent.provider === "openai" ? "border-green-500/30 text-green-400" :
+                                            agent.provider === "anthropic" ? "border-orange-500/30 text-orange-400" :
+                                                "border-blue-500/30 text-blue-400"
+                                            }`}>
+                                            {agent.provider === "openai" ? "OpenAI" : agent.provider === "anthropic" ? "Claude" : "Gemini"}
+                                        </Badge>
+                                        <Badge variant="outline" className="text-[10px]">{agent.providerModel || agent.model || "Flash 8b"}</Badge>
                                     </CardFooter>
                                 </Card>
                             ))}
@@ -489,15 +556,64 @@ export default function BrainPage() {
                                         value={newAgentRole}
                                         onChange={e => setNewAgentRole(e.target.value)}
                                     />
+                                    {/* AI Provider Selector */}
+                                    <div className="space-y-1.5">
+                                        <Label className="text-xs text-muted-foreground">AI Provider</Label>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {(["openai", "gemini", "anthropic"] as const).map((provider) => (
+                                                <button
+                                                    key={provider}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setNewAgentProvider(provider);
+                                                        // Set default model for provider
+                                                        const defaults: Record<string, string> = {
+                                                            openai: "gpt-4o-mini",
+                                                            gemini: "gemini-1.5-flash-8b",
+                                                            anthropic: "claude-3-5-haiku-20241022"
+                                                        };
+                                                        setNewAgentModel(defaults[provider]);
+                                                    }}
+                                                    className={`
+                                                        p-2 rounded-lg border text-xs font-medium transition-all
+                                                        ${newAgentProvider === provider
+                                                            ? "bg-primary/10 border-primary text-primary"
+                                                            : "bg-secondary/30 border-border text-muted-foreground hover:border-primary/30"
+                                                        }
+                                                    `}
+                                                >
+                                                    {provider === "openai" && "OpenAI"}
+                                                    {provider === "gemini" && "Gemini"}
+                                                    {provider === "anthropic" && "Claude"}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
                                     {/* Model Selector */}
                                     <Select value={newAgentModel} onValueChange={setNewAgentModel}>
                                         <SelectTrigger className="w-full text-xs h-8">
-                                            <SelectValue placeholder="Select Intelligence Model" />
+                                            <SelectValue placeholder="Select Model" />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            {modelList.generation.map(m => (
+                                            {newAgentProvider === "openai" && (
+                                                <>
+                                                    <SelectItem value="gpt-4o">gpt-4o</SelectItem>
+                                                    <SelectItem value="gpt-4o-mini">gpt-4o-mini</SelectItem>
+                                                    <SelectItem value="gpt-4-turbo">gpt-4-turbo</SelectItem>
+                                                    <SelectItem value="gpt-3.5-turbo">gpt-3.5-turbo</SelectItem>
+                                                </>
+                                            )}
+                                            {newAgentProvider === "gemini" && modelList.generation.map(m => (
                                                 <SelectItem key={m} value={m}>{m}</SelectItem>
                                             ))}
+                                            {newAgentProvider === "anthropic" && (
+                                                <>
+                                                    <SelectItem value="claude-3-5-sonnet-20241022">claude-3.5-sonnet</SelectItem>
+                                                    <SelectItem value="claude-3-5-haiku-20241022">claude-3.5-haiku</SelectItem>
+                                                    <SelectItem value="claude-3-opus-20240229">claude-3-opus</SelectItem>
+                                                    <SelectItem value="claude-3-sonnet-20240229">claude-3-sonnet</SelectItem>
+                                                </>
+                                            )}
                                         </SelectContent>
                                     </Select>
                                 </div>
@@ -740,32 +856,32 @@ export default function BrainPage() {
                     </DialogHeader>
                     <div className="space-y-4 py-4">
                         <div className="space-y-2">
-                            <Label>Extraction Model (Parsing)</Label>
+                            <Label>Extraction Model (PDF Parsing)</Label>
                             <Select value={selectedExtractionModel} onValueChange={setSelectedExtractionModel}>
                                 <SelectTrigger>
                                     <SelectValue placeholder="Select Parsing Model" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {modelList.generation.map(m => (
+                                    <SelectItem value="gemini-1.5-flash">gemini-1.5-flash (Fast)</SelectItem>
+                                    <SelectItem value="gemini-1.5-flash-8b">gemini-1.5-flash-8b (Fastest)</SelectItem>
+                                    <SelectItem value="gemini-1.5-pro">gemini-1.5-pro (Best Quality)</SelectItem>
+                                    {modelList.generation.filter(m => !m.includes("embedding")).map(m => (
                                         <SelectItem key={m} value={m}>{m}</SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
-                            <p className="text-xs text-muted-foreground">Used to read and understand the PDF.</p>
+                            <p className="text-xs text-muted-foreground">Gemini model used to read and extract text from PDFs.</p>
                         </div>
                         <div className="space-y-2">
                             <Label>Embedding Model (Vectors)</Label>
-                            <Select value={selectedEmbeddingModel} onValueChange={setSelectedEmbeddingModel}>
-                                <SelectTrigger>
-                                    <SelectValue placeholder="Select Embedding Model" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {modelList.embedding.map(m => (
-                                        <SelectItem key={m} value={m}>{m}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <p className="text-xs text-muted-foreground">Used to store knowledge in the Vector DB.</p>
+                            <div className="p-3 rounded-lg bg-secondary/50 border">
+                                <div className="flex items-center gap-2">
+                                    <div className="w-2 h-2 rounded-full bg-green-500" />
+                                    <span className="font-mono text-sm">text-embedding-3-small</span>
+                                    <span className="text-xs text-muted-foreground">(OpenAI • 1536 dimensions)</span>
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-1">Fixed to OpenAI for best retrieval quality.</p>
+                            </div>
                         </div>
                         <div className="flex justify-end gap-2 pt-4">
                             <Button variant="ghost" onClick={() => setVectorizeDialogOpen(false)}>Cancel</Button>
@@ -852,6 +968,65 @@ export default function BrainPage() {
                                     {!fileChunks && <div className="p-4 text-center text-muted-foreground">Loading chunks...</div>}
                                 </div>
                             </ScrollArea>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            {/* RE-VECTORIZE DIALOG */}
+            <Dialog open={reVectorizeDialogOpen} onOpenChange={setReVectorizeDialogOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <RefreshCw className="w-5 h-5 text-amber-400" />
+                            Re-vectorize All Files
+                        </DialogTitle>
+                        <DialogDescription>
+                            Delete existing vectors and re-embed all files with OpenAI embeddings.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4 py-4">
+                        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+                            <p className="text-sm text-amber-300">
+                                <strong>⚠️ Warning:</strong> This will delete all existing vectors and re-process all {files.length} file(s).
+                                This may take several minutes depending on file sizes.
+                            </p>
+                        </div>
+                        <div className="space-y-2">
+                            <Label>PDF Extraction Model (Gemini)</Label>
+                            <Select value={reVectorizeExtractionModel} onValueChange={setReVectorizeExtractionModel}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Select Gemini Model" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="gemini-1.5-flash-8b">gemini-1.5-flash-8b (Fastest)</SelectItem>
+                                    <SelectItem value="gemini-2.0-flash-exp">gemini-2.0-flash-exp (Latest)</SelectItem>
+                                    <SelectItem value="gemini-1.5-pro-latest">gemini-1.5-pro-latest (Best Quality)</SelectItem>
+                                    <SelectItem value="gemini-pro">gemini-pro (Legacy)</SelectItem>
+                                    {modelList.generation.filter(m => !m.includes("embedding")).map(m => (
+                                        <SelectItem key={m} value={m}>{m}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <p className="text-xs text-muted-foreground">Model used to extract text from PDFs.</p>
+                        </div>
+                        <div className="space-y-2">
+                            <Label>Embedding Model</Label>
+                            <div className="p-3 rounded-lg bg-secondary/50 border">
+                                <div className="flex items-center gap-2">
+                                    <div className="w-2 h-2 rounded-full bg-green-500" />
+                                    <span className="font-mono text-sm">text-embedding-3-small</span>
+                                    <span className="text-xs text-muted-foreground">(OpenAI • 1536 dimensions)</span>
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-1">Fixed to OpenAI for best retrieval quality.</p>
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-4">
+                            <Button variant="ghost" onClick={() => setReVectorizeDialogOpen(false)}>Cancel</Button>
+                            <Button onClick={handleReVectorizeAll} variant="destructive" disabled={isReVectorizing}>
+                                {isReVectorizing ? <Loader2 className="mr-2 animate-spin" /> : <RefreshCw className="mr-2 w-4 h-4" />}
+                                Re-vectorize All
+                            </Button>
                         </div>
                     </div>
                 </DialogContent>

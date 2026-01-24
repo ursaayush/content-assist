@@ -7,7 +7,9 @@ export const createAgent = mutation({
     args: {
         name: v.string(),
         role: v.string(),
-        model: v.optional(v.string()),
+        model: v.optional(v.string()), // Legacy
+        provider: v.optional(v.string()), // "openai" | "gemini" | "anthropic"
+        providerModel: v.optional(v.string()), // The model for the selected provider
         system_prompt: v.string(),
         file_ids: v.array(v.id("files")),
     },
@@ -21,7 +23,9 @@ export const updateAgent = mutation({
         id: v.id("agents"),
         name: v.string(),
         role: v.string(),
-        model: v.optional(v.string()),
+        model: v.optional(v.string()), // Legacy
+        provider: v.optional(v.string()), // "openai" | "gemini" | "anthropic"
+        providerModel: v.optional(v.string()), // The model for the selected provider
         system_prompt: v.string(),
         file_ids: v.array(v.id("files")),
     },

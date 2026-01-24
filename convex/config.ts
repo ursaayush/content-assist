@@ -15,6 +15,12 @@ export const DEFAULTS = {
     output_format: `=== OUTPUT FORMAT ===
     Provide the answer directly. If asking for a list, provide a bulleted list.`,
 
+    // AI Provider Settings
+    default_ai_provider: "gemini",
+    default_ai_model: "gemini-1.5-flash-8b",
+    embedding_provider: "openai",
+    embedding_model: "text-embedding-3-small",
+
     task_wrapper: `=== SPECIFIC TASK ===
     {{TASK}}`,
 

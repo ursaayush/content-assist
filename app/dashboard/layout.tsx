@@ -152,6 +152,23 @@ export default function DashboardLayout({
                                 )} />
                                 Settings
                             </Link>
+
+                            {/* Script Factory */}
+                            <Link
+                                href="/dashboard/factory"
+                                className={cn(
+                                    "flex items-center gap-2.5 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200",
+                                    pathname.startsWith("/dashboard/factory")
+                                        ? "bg-gradient-to-r from-purple-500/20 to-indigo-500/20 text-foreground shadow-inner border border-purple-500/30"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+                                )}
+                            >
+                                <Sparkles className={cn(
+                                    "w-4 h-4 transition-colors",
+                                    pathname.startsWith("/dashboard/factory") ? "text-purple-400" : "text-muted-foreground"
+                                )} />
+                                Factory
+                            </Link>
                         </nav>
                     </div>
 

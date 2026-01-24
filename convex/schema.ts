@@ -207,7 +207,9 @@ export default defineSchema({
     agents: defineTable({
         name: v.string(), // e.g., "The Diagnostician"
         role: v.string(), // e.g., "diagnostics", "editor"
-        model: v.optional(v.string()), // e.g., "gemini-1.5-flash-8b"
+        model: v.optional(v.string()), // Legacy - kept for backward compat
+        provider: v.optional(v.string()), // "openai" | "gemini" | "anthropic"
+        providerModel: v.optional(v.string()), // e.g., "gpt-4o", "gemini-1.5-pro", "claude-3-5-sonnet"
         system_prompt: v.string(),
         file_ids: v.array(v.id("files")), // Context files
     }).index("by_role", ["role"]),
@@ -220,7 +222,120 @@ export default defineSchema({
         metadata: v.optional(v.any()), // Extended metadata
     }).vectorIndex("by_embedding", {
         vectorField: "embedding",
-        dimensions: 768, // Dimensions for text-embedding-004
+        dimensions: 1536, // Dimensions for OpenAI text-embedding-3-small
     })
         .index("by_fileId", ["fileId"]),
+
+    // ============================================
+    // SCRIPT FACTORY MODULE
+    // ============================================
+
+    // Factory-specific files (isolated from legacy)
+    factory_files: defineTable({
+        name: v.string(),
+        mime_type: v.string(),
+        storage_id: v.string(),
+        gemini_uri: v.optional(v.string()),
+        size_bytes: v.optional(v.number()),
+        status: v.string(), // "uploaded" | "processing" | "ready" | "failed"
+        chunkCount: v.optional(v.number()),
+        createdAt: v.number(),
+    }).index("by_status", ["status"]),
+
+    // Factory settings (configurable options)
+    factory_settings: defineTable({
+        key: v.string(),
+        value: v.any(),
+        updatedAt: v.number(),
+    }).index("by_key", ["key"]),
+
+    // Taxonomy schemas (user-defined classification systems)
+    taxonomy_schemas: defineTable({
+        name: v.string(),
+        version: v.number(),
+        description: v.optional(v.string()),
+        dimensions: v.array(v.object({
+            key: v.string(),           // "reaction"
+            label: v.string(),         // "Response Pattern"
+            options: v.array(v.string()), // ["FIGHT", "FREEZE"]
+            required: v.boolean(),
+            allowMultiple: v.boolean(),
+        })),
+        isActive: v.boolean(),
+        createdAt: v.number(),
+    }).index("by_name", ["name"])
+        .index("by_active", ["isActive"]),
+
+    // Diagnostic matrix (Arena × Energy × Source → Strategy)
+    diagnostic_matrix: defineTable({
+        arena: v.string(),
+        energy: v.string(),
+        source: v.string(),
+        // Outputs
+        trap: v.string(),
+        reaction: v.string(),
+        vector: v.string(),
+        targetIdentity: v.string(),
+        magicQuestion: v.string(),
+        sonicPalette: v.optional(v.string()),
+        notes: v.optional(v.string()),
+    }).index("by_coordinates", ["arena", "energy", "source"]),
+
+    // Block templates (predefined but flexible structure)
+    block_templates: defineTable({
+        name: v.string(),
+        phase: v.string(), // "OPENING" | "REGULATION" | "REFRAME" | "CLOSE"
+        defaultWordBudget: v.number(),
+        defaultPrompt: v.string(),
+        orderIndex: v.number(),
+        isRequired: v.boolean(),
+        isActive: v.boolean(),
+        taxonomyFilters: v.optional(v.any()), // Which tags to filter RAG by
+    }).index("by_order", ["orderIndex"]),
+
+    // Factory chunks (multi-taxonomy support)
+    factory_chunks: defineTable({
+        fileId: v.id("factory_files"),
+        text: v.string(),
+        embedding: v.array(v.number()),
+        pageNumber: v.optional(v.number()),
+        // Multi-schema taxonomies: { "schema_id": { key: value, ... } }
+        taxonomies: v.optional(v.any()),
+        taggedSchemas: v.optional(v.array(v.string())),
+        createdAt: v.number(),
+    }).vectorIndex("by_embedding", {
+        vectorField: "embedding",
+        dimensions: 1536,
+    }).index("by_fileId", ["fileId"]),
+
+    // Generated scripts
+    factory_scripts: defineTable({
+        title: v.string(),
+        coordinates: v.object({
+            arena: v.string(),
+            energy: v.string(),
+            source: v.string(),
+        }),
+        strategyRow: v.any(), // Snapshot of matrix row used
+        schemaId: v.string(),
+        blocksUsed: v.array(v.string()),
+        content: v.string(),
+        blocks: v.array(v.object({
+            templateId: v.optional(v.string()),
+            name: v.string(),
+            content: v.string(),
+            wordCount: v.number(),
+        })),
+        sidecar: v.optional(v.any()),
+        ragSources: v.optional(v.array(v.any())),
+        tokenUsage: v.optional(v.object({
+            inputTokens: v.number(),
+            outputTokens: v.number(),
+            cachedTokens: v.optional(v.number()),
+            model: v.optional(v.string()),
+        })),
+        status: v.string(), // "DRAFT" | "APPROVED" | "EXPORTED"
+        createdAt: v.number(),
+    }).index("by_created", ["createdAt"])
+        .index("by_status", ["status"]),
 });

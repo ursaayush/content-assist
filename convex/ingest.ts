@@ -4,11 +4,12 @@ import { action, internalAction } from "./_generated/server";
 import { v } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import OpenAI from "openai";
+import { EMBEDDING_MODEL, EMBEDDING_DIMENSIONS } from "./embeddingProvider";
 
 // --- Configuration ---
-// --- Configuration ---
-export const DEFAULT_EMBEDDING_MODEL = "text-embedding-004";
-const EMBEDDING_MODEL = "text-embedding-004";
+// Text extraction still uses Gemini (best for PDF parsing)
+// Embeddings now use OpenAI text-embedding-3-small (1536 dimensions)
 const CHUNK_SIZE = 1000;
 const CHUNK_OVERLAP = 200;
 
@@ -125,8 +126,13 @@ export const ingestFileInternal = internalAction({
         extractionModel: v.optional(v.string())
     },
     handler: async (ctx, args) => {
-        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-        if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+        // Gemini for PDF text extraction (still best for this)
+        const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+        if (!geminiKey) throw new Error("Missing GEMINI_API_KEY for PDF extraction");
+
+        // OpenAI for embeddings
+        const openaiKey = process.env.OPENAI_API_KEY;
+        if (!openaiKey) throw new Error("Missing OPENAI_API_KEY for embeddings");
 
         // 1. Fetch File Metadata
         const fileRecord = await ctx.runQuery(api.files.getFileById, { fileId: args.fileId });
@@ -136,7 +142,7 @@ export const ingestFileInternal = internalAction({
         await ctx.runMutation(internal.files.updateFileStatus, {
             fileId: args.fileId,
             status: "processing",
-            embeddingModel: args.embeddingModel,
+            embeddingModel: EMBEDDING_MODEL, // Now using OpenAI model
             extractionModel: args.extractionModel
         });
 
@@ -148,9 +154,9 @@ export const ingestFileInternal = internalAction({
             throw new Error("File does not have a linked Gemini URI. Please re-upload.");
         }
 
-        const genAI = new GoogleGenerativeAI(apiKey);
-        // Try specific version, then latest alias, then pro
-        const MODEL_NAME = args.extractionModel || "gemini-1.5-flash-001";
+        const genAI = new GoogleGenerativeAI(geminiKey);
+        // Use gemini-1.5-flash-8b as default (confirmed working in other parts of app)
+        const MODEL_NAME = args.extractionModel || "gemini-1.5-flash-8b";
         const model = genAI.getGenerativeModel({ model: MODEL_NAME });
 
         let text = "";
@@ -169,22 +175,32 @@ export const ingestFileInternal = internalAction({
         } catch (e: any) {
             console.error(`Gemini Text Extraction with ${MODEL_NAME} failed:`, e);
 
-            // Fallback to Pro if Flash not found
-            console.log("Attempting fallback to gemini-1.5-pro-001...");
-            try {
-                const modelPro = genAI.getGenerativeModel({ model: "gemini-1.5-pro-001" });
-                const resultPro = await modelPro.generateContent([
-                    {
-                        fileData: {
-                            mimeType: fileRecord.mime_type,
-                            fileUri: fileRecord.gemini_uri
-                        }
-                    },
-                    { text: "Extract text." }
-                ]);
-                text = resultPro.response.text();
-            } catch (e2) {
-                console.error("Fallback to gemini-1.5-pro failed:", e2);
+            // Fallback chain
+            const fallbackModels = ["gemini-2.0-flash-exp", "gemini-1.5-pro-latest", "gemini-pro"];
+            let succeeded = false;
+
+            for (const fallbackModel of fallbackModels) {
+                if (succeeded) break;
+                console.log(`Attempting fallback to ${fallbackModel}...`);
+                try {
+                    const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
+                    const resultFallback = await modelFallback.generateContent([
+                        {
+                            fileData: {
+                                mimeType: fileRecord.mime_type,
+                                fileUri: fileRecord.gemini_uri
+                            }
+                        },
+                        { text: "Extract text." }
+                    ]);
+                    text = resultFallback.response.text();
+                    succeeded = true;
+                } catch (e2) {
+                    console.error(`Fallback to ${fallbackModel} failed:`, e2);
+                }
+            }
+
+            if (!succeeded) {
                 throw new Error(`Failed to extract text. Please check your API Key and Model availability. Original error: ${e.message}`);
             }
         }
@@ -197,30 +213,37 @@ export const ingestFileInternal = internalAction({
         const textChunks = splitTextIntoChunks(text, CHUNK_SIZE, CHUNK_OVERLAP);
         console.log(`Split file into ${textChunks.length} chunks`);
 
-        // 4. Generate Embeddings & Store
-        const embedModel = genAI.getGenerativeModel({ model: EMBEDDING_MODEL });
-        const BATCH_SIZE = 10;
+        // 4. Generate Embeddings using OpenAI & Store
+        const openai = new OpenAI({ apiKey: openaiKey });
+        const BATCH_SIZE = 50; // OpenAI supports larger batches
 
-        // Use sequential batches to be safe with rate limits
+        // Use sequential batches for progress tracking
         for (let i = 0; i < textChunks.length; i += BATCH_SIZE) {
             const batch = textChunks.slice(i, i + BATCH_SIZE);
 
-            await Promise.all(batch.map(async (chunk) => {
-                try {
-                    const response = await embedModel.embedContent(chunk);
-                    const embedding = response.embedding.values;
+            try {
+                // Batch embedding with OpenAI
+                const embeddingResponse = await openai.embeddings.create({
+                    model: EMBEDDING_MODEL,
+                    input: batch,
+                });
 
+                // Sort by index to maintain order
+                const sortedData = embeddingResponse.data.sort((a, b) => a.index - b.index);
+
+                // Store each chunk
+                await Promise.all(sortedData.map(async (item, idx) => {
                     await ctx.runMutation(internal.vectors.insertChunk, {
                         fileId: args.fileId,
-                        text: chunk,
-                        embedding: embedding,
+                        text: batch[idx],
+                        embedding: item.embedding,
                         pageNumber: 1,
                     });
-                } catch (err) {
-                    console.error("Error embedding chunk:", err);
-                    // Continue with other chunks
-                }
-            }));
+                }));
+            } catch (err) {
+                console.error("Error embedding batch:", err);
+                // Continue with other batches
+            }
 
             // Update Progress
             const progress = Math.min(100, Math.round(((i + BATCH_SIZE) / textChunks.length) * 100));
@@ -246,22 +269,21 @@ export const search = action({
     args: {
         query: v.string(),
         limit: v.optional(v.number()),
-        embeddingModel: v.optional(v.string()),
     },
     handler: async (ctx, args): Promise<any[]> => {
-        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-        if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+        const openaiKey = process.env.OPENAI_API_KEY;
+        if (!openaiKey) throw new Error("Missing OPENAI_API_KEY for embeddings");
 
-        const embeddingModel = args.embeddingModel || DEFAULT_EMBEDDING_MODEL;
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: embeddingModel });
+        const openai = new OpenAI({ apiKey: openaiKey });
 
-        // 1. Embed Query
-        const response = await model.embedContent(args.query);
-        const embedding = response.embedding.values;
+        // 1. Embed Query using OpenAI
+        const embeddingResponse = await openai.embeddings.create({
+            model: EMBEDDING_MODEL,
+            input: args.query,
+        });
+        const embedding = embeddingResponse.data[0].embedding;
 
-        // 2. Vector Search (Action Logic)
-        // Correct pattern: Actions call vectorSearch
+        // 2. Vector Search
         const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
             vector: embedding,
             limit: args.limit || 5
@@ -271,7 +293,7 @@ export const search = action({
         const chunkIds = searchResults.map(r => r._id);
         const chunks: any[] = await ctx.runQuery(internal.vectors.getChunks, { ids: chunkIds });
 
-        // Merge scores? (Optional, if we want to return scores)
+        // Merge scores
         return chunks.map((chunk: any) => ({
             ...chunk,
             score: searchResults.find(r => r._id === chunk._id)?._score
@@ -280,3 +302,120 @@ export const search = action({
 });
 
 
+// =====================================
+// RE-VECTORIZATION ACTIONS
+// =====================================
+
+/**
+ * Re-vectorize a single file with OpenAI embeddings
+ * Deletes existing chunks and re-ingests
+ */
+export const reVectorizeFile = action({
+    args: {
+        fileId: v.id("files"),
+    },
+    handler: async (ctx, args): Promise<{ success: boolean; chunks?: number; error?: string }> => {
+        try {
+            // 1. Delete existing chunks for this file
+            await ctx.runMutation(internal.vectors.deleteChunks, { fileId: args.fileId });
+
+            // 2. Re-ingest with new embeddings
+            const result = await ctx.runAction(internal.ingest.ingestFileInternal, {
+                fileId: args.fileId,
+            });
+
+            return { success: true, chunks: result.chunks };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    }
+});
+
+/**
+ * Re-vectorize all files in the database
+ * Used for migration from Gemini to OpenAI embeddings
+ */
+export const reVectorizeAllFiles = action({
+    args: {
+        extractionModel: v.optional(v.string()),
+    },
+    handler: async (ctx, args): Promise<{
+        success: boolean;
+        processed: number;
+        failed: number;
+        errors: string[];
+    }> => {
+        // 1. Get all files
+        const files = await ctx.runQuery(api.ai.listFiles);
+
+        let processed = 0;
+        let failed = 0;
+        const errors: string[] = [];
+
+        // 2. Re-vectorize each file
+        for (const file of files) {
+            try {
+                // Delete existing chunks
+                await ctx.runMutation(internal.vectors.deleteChunks, { fileId: file._id });
+
+                // Re-ingest with specified extraction model
+                await ctx.runAction(internal.ingest.ingestFileInternal, {
+                    fileId: file._id,
+                    extractionModel: args.extractionModel,
+                });
+
+                processed++;
+            } catch (error: any) {
+                failed++;
+                errors.push(`${file.name}: ${error.message}`);
+            }
+        }
+
+        return {
+            success: failed === 0,
+            processed,
+            failed,
+            errors
+        };
+    }
+});
+
+/**
+ * Get re-vectorization status for all files
+ */
+export const getVectorizationStatus = action({
+    args: {},
+    handler: async (ctx): Promise<{
+        totalFiles: number;
+        vectorizedFiles: number;
+        pendingFiles: number;
+        files: Array<{
+            id: string;
+            name: string;
+            status: string;
+            chunkCount: number;
+            embeddingModel: string | null;
+        }>;
+    }> => {
+        const files = await ctx.runQuery(api.ai.listFiles);
+
+        const fileStatuses = files.map((file: any) => ({
+            id: file._id,
+            name: file.name,
+            status: file.ingestionStatus || "unknown",
+            chunkCount: file.chunkCount || 0,
+            embeddingModel: file.embeddingModel || null,
+        }));
+
+        const vectorizedFiles = fileStatuses.filter(
+            (f: any) => f.status === "completed" && f.embeddingModel === EMBEDDING_MODEL
+        ).length;
+
+        return {
+            totalFiles: files.length,
+            vectorizedFiles,
+            pendingFiles: files.length - vectorizedFiles,
+            files: fileStatuses,
+        };
+    }
+});

@@ -5,6 +5,7 @@ import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { GoogleAIFileManager } from "@google/generative-ai/server";
+import OpenAI from "openai";
 import { writeFile, unlink } from "fs/promises";
 import path from "path";
 import os from "os";
@@ -14,6 +15,8 @@ import { Id } from "./_generated/dataModel";
 import { withAIRetry } from "./lib/retry";
 import { enforceRateLimit, RATE_LIMITS } from "./lib/rateLimit";
 import { constructAgentPrompt as buildPrompt, parseAIResponse, getSearchToolDefinition } from "./lib/promptBuilder";
+import { generateContent, type AIProvider, type APIKeys, getDefaultModel } from "./aiProviders";
+import { EMBEDDING_MODEL } from "./embeddingProvider";
 
 // Helper to construct prompt
 // Helper to construct prompt
@@ -174,7 +177,7 @@ export const previewAgentRun = action({
     }
 });
 
-// MAIN AI ACTION
+// MAIN AI ACTION - Multi-Provider Support
 export const runAgent = action({
     args: {
         agentId: v.id("agents"),
@@ -190,25 +193,46 @@ export const runAgent = action({
         enforceRateLimit(rateLimitKey, RATE_LIMITS.AI_GENERATION);
 
         // 1. Fetch Agent & Linked Files
-        const agent = await ctx.runQuery(api.ai.getAgentDetails, { agentId: args.agentId });
+        const agent: any = await ctx.runQuery(api.ai.getAgentDetails, { agentId: args.agentId });
         if (!agent) throw new Error("Agent not found");
 
-        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-        if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+        // 2. Determine provider and model (with backward compatibility)
+        const provider = (agent.provider || "gemini") as AIProvider;
+        const model = agent.providerModel || agent.model || getDefaultModel(provider);
 
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const modelId = agent.model || "gemini-1.5-flash-8b";
-        const model = genAI.getGenerativeModel({ model: modelId });
+        // 3. Get API keys
+        const apiKeys: APIKeys = {
+            openai: process.env.OPENAI_API_KEY,
+            gemini: process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+            anthropic: process.env.ANTHROPIC_API_KEY,
+        };
 
-        // 2. Construct Prompt Logic
+        // 4. Construct Prompt Logic
         const { textPrompt, fileParts } = constructAgentPrompt(agent, args.userContext, args.taskPrompt, args.phase);
 
-        // 3. Generate with retry logic
+        // 5. Generate with retry logic using multi-provider abstraction
         const result = await withAIRetry(async () => {
-            return model.generateContent([
-                ...fileParts,
-                { text: textPrompt }
-            ]);
+            // For Gemini, we can pass file parts directly
+            // For other providers, we need to include file context differently
+            if (provider === "gemini") {
+                // Use Gemini directly for file support
+                const genAI = new GoogleGenerativeAI(apiKeys.gemini!);
+                const geminiModel = genAI.getGenerativeModel({ model });
+                return geminiModel.generateContent([
+                    ...fileParts,
+                    { text: textPrompt }
+                ]);
+            } else {
+                // For OpenAI/Claude, use the provider abstraction (no file parts)
+                const response = await generateContent(apiKeys, {
+                    provider,
+                    model,
+                    systemPrompt: agent.system_prompt,
+                    userPrompt: textPrompt,
+                });
+                // Return in compatible format
+                return { response: { text: () => response.text } };
+            }
         });
 
         const response = await result.response;
@@ -602,18 +626,22 @@ export const searchVectors = action({
         fileIds: v.optional(v.array(v.id("files"))) // Optional filter by specific files
     },
     handler: async (ctx, args) => {
-        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-        if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+        // Use OpenAI for embeddings (consistent with ingestion)
+        const openaiKey = process.env.OPENAI_API_KEY;
+        if (!openaiKey) throw new Error("Missing OPENAI_API_KEY for embeddings");
 
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: "text-embedding-004" });
+        const openai = new OpenAI({ apiKey: openaiKey });
 
-        // 1. Embed Query
-        const embedResult = await model.embedContent(args.query);
+        // 1. Embed Query using OpenAI
+        const embeddingResponse = await openai.embeddings.create({
+            model: EMBEDDING_MODEL,
+            input: args.query,
+        });
+        const embedding = embeddingResponse.data[0].embedding;
 
         // 2. Search with optional file filtering
         const searchResults = await ctx.vectorSearch("chunks", "by_embedding", {
-            vector: embedResult.embedding.values,
+            vector: embedding,
             limit: args.limit || 5
         });
 
